@@ -1,6 +1,9 @@
 use anyhow::{Ok, Result};
 use bytes::BytesMut;
-use tokio::{io::{AsyncReadExt,AsyncWriteExt}, net::TcpStream};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
 
 #[derive(Clone, Debug)]
 pub enum Value {
@@ -13,7 +16,7 @@ impl Value {
     pub fn serialize(&self) -> String {
         match self {
             Value::SimpleString(s) => format!("+{}\r\n", s),
-            Value::BulkString(s) => format!("+${}\r\n{}\r\n", s.chars().count(), s),
+            Value::BulkString(s) => format!("${}\r\n{}\r\n", s.chars().count(), s),
             _ => panic!("Value serialize failed"),
         }
     }
@@ -75,8 +78,7 @@ fn parse_bulk_message(buffer: BytesMut) -> Result<(Value, usize)> {
 
     Ok((
         Value::BulkString(
-            String::from_utf8(buffer[next_pointer..(next_pointer + end_of_bulk_string)].to_vec())
-                .unwrap(),
+            String::from_utf8(buffer[next_pointer..end_of_bulk_string].to_vec()).unwrap(),
         ),
         end_of_bulk_string + 2,
     ))
