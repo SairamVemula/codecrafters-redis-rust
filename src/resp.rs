@@ -1,0 +1,115 @@
+use anyhow::{Ok, Result};
+use bytes::BytesMut;
+use tokio::{io::{AsyncReadExt,AsyncWriteExt}, net::TcpStream};
+
+#[derive(Clone, Debug)]
+pub enum Value {
+    SimpleString(String),
+    BulkString(String),
+    Array(Vec<Value>),
+}
+
+impl Value {
+    pub fn serialize(&self) -> String {
+        match self {
+            Value::SimpleString(s) => format!("+{}\r\n", s),
+            Value::BulkString(s) => format!("+${}\r\n{}\r\n", s.chars().count(), s),
+            _ => panic!("Value serialize failed"),
+        }
+    }
+}
+
+pub struct RespHandler {
+    stream: TcpStream,
+}
+
+impl RespHandler {
+    pub fn new(stream: TcpStream) -> Self {
+        RespHandler { stream }
+    }
+
+    pub async fn unserialize(&mut self) -> Result<Option<Value>> {
+        let mut buf = BytesMut::with_capacity(512);
+        let bytes_read = self.stream.read_buf(&mut buf).await.unwrap();
+
+        if bytes_read == 0 {
+            return Ok(None);
+        }
+
+        let (v, _) = parse_message(buf.split()).unwrap();
+
+        Ok(Some(v))
+    }
+
+    pub async fn write_value(&mut self, value: Value) -> Result<()> {
+        self.stream.write(value.serialize().as_bytes()).await?;
+        Ok(())
+    }
+}
+
+fn parse_message(buffer: BytesMut) -> Result<(Value, usize)> {
+    match buffer[0] as char {
+        '+' => parse_simple_message(buffer),
+        '*' => parse_array_message(buffer),
+        '$' => parse_bulk_message(buffer),
+        _ => Err(anyhow::anyhow!("Not a known value type {:?}", buffer)),
+    }
+}
+
+fn parse_simple_message(buffer: BytesMut) -> Result<(Value, usize)> {
+    if let Some((word, len)) = read_until_crlf(&buffer[1..]) {
+        let string = String::from_utf8(word.to_vec()).unwrap();
+        return Ok((Value::SimpleString(string), len + 1));
+    }
+    Err(anyhow::anyhow!("Invalid string {:?}", buffer))
+}
+
+fn parse_bulk_message(buffer: BytesMut) -> Result<(Value, usize)> {
+    let (len, next_pointer) = if let Some((word, len)) = read_until_crlf(&buffer[1..]) {
+        let word_length = parse_int(word).unwrap();
+        (word_length, len + 1)
+    } else {
+        return Err(anyhow::anyhow!("Invalid string {:?}", buffer));
+    };
+    let end_of_bulk_string = next_pointer + len as usize;
+
+    Ok((
+        Value::BulkString(
+            String::from_utf8(buffer[next_pointer..(next_pointer + end_of_bulk_string)].to_vec())
+                .unwrap(),
+        ),
+        end_of_bulk_string + 2,
+    ))
+}
+
+fn parse_array_message(buffer: BytesMut) -> Result<(Value, usize)> {
+    let (len, mut next_pointer) = if let Some((word, len)) = read_until_crlf(&buffer[1..]) {
+        let word_length = parse_int(word).unwrap();
+        (word_length, len + 1)
+    } else {
+        return Err(anyhow::anyhow!("Invalid string {:?}", buffer));
+    };
+    let mut arr: Vec<Value> = vec![];
+
+    for _ in 0..len {
+        let (value, len) = parse_bulk_message(BytesMut::from(&buffer[next_pointer..])).unwrap();
+        arr.push(value);
+        next_pointer += len
+    }
+    Ok((Value::Array(arr), next_pointer))
+}
+
+fn read_until_crlf(buffer: &[u8]) -> Option<(&[u8], usize)> {
+    for i in 0..buffer.len() {
+        if buffer[i] == b'\r' && buffer[i + 1] == b'\n' {
+            return Some((&buffer[0..(i)], i + 2));
+        }
+    }
+    None
+}
+fn parse_int(buffer: &[u8]) -> Result<u64> {
+    Ok(String::from_utf8(buffer.to_vec())
+        .unwrap()
+        .parse::<u64>()
+        .unwrap())
+}

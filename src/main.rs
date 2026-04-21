@@ -1,6 +1,9 @@
 #![allow(unused_imports)]
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use resp::Value;
+use tokio::net::{TcpListener, TcpStream};
+use anyhow::Result;
+
+mod resp;
 
 #[tokio::main]
 async fn main() {
@@ -14,22 +17,59 @@ async fn main() {
     loop {
         let stream = listener.accept().await;
         match stream {
-            Ok((mut _stream, _)) => {
+            Ok((_stream, _)) => {
                 println!("accepted new connection");
-                tokio::spawn(async move {
-                    let mut buf = [0; 512];
-                    loop {
-                        let read_buf = _stream.read(&mut buf).await.unwrap();
-                        if read_buf == 0 {
-                            break;
-                        }
-                        _stream.write_all(b"+PONG\r\n").await.unwrap();
-                    }
-                });
+                tokio::spawn(async move { handle_connection(_stream).await });
             }
             Err(e) => {
                 println!("error: {}", e);
             }
         }
+    }
+}
+
+async fn handle_connection(mut _stream: TcpStream) {
+    let mut handler = resp::RespHandler::new(_stream);
+
+    println!("Starting read loop");
+
+    loop {
+        let value = handler.unserialize().await.unwrap();
+
+        println!("Got value {:?}", value);
+        
+        let response = if let Some(v) = value {
+            let (command, args) = extract_command(v).unwrap();
+            match command.as_str() {
+                "ping" => Value::SimpleString("PONG".to_string()),
+                "echo" => args.first().unwrap().clone(),
+                c => panic!("Cannot handle command {}", c),
+            }
+        } else {
+            break;
+        };
+
+        println!("Sending value {:?}", response);
+
+        handler.write_value(response).await.unwrap();
+    }
+}
+
+fn extract_command(value: Value) -> Result<(String, Vec<Value>)> {
+    match value {
+        Value::Array(a) => {
+            Ok((
+                unpack_bulk_str(a.first().unwrap().clone())?,
+                a.into_iter().skip(1).collect(),
+            ))
+        },
+        _ => Err(anyhow::anyhow!("Unexpected command format")),
+    }
+}
+
+fn unpack_bulk_str(value: Value) -> Result<String> {
+    match value {
+        Value::BulkString(s) => Ok(s),
+        _ => Err(anyhow::anyhow!("Expected command to be a bulk string"))
     }
 }
