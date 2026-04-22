@@ -1,5 +1,9 @@
 #![allow(unused_imports)]
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use anyhow::Result;
 use resp::Value;
@@ -10,7 +14,7 @@ use tokio::{
 
 mod resp;
 
-type Store = Arc<Mutex<HashMap<String, String>>>;
+type Store = Arc<Mutex<HashMap<String, (String, Option<Instant>)>>>;
 
 #[tokio::main]
 async fn main() {
@@ -68,18 +72,31 @@ async fn handle_connection(mut _stream: TcpStream, store: Store) {
 }
 
 async fn handle_set(args: Vec<Value>, store: Store) -> Value {
-    store
-        .lock()
-        .await
-        .insert(
-            args[0].value().first().unwrap().clone(),
-            args[1].value().first().unwrap().clone(),
-        );
+    let key = args[0].value().first().unwrap().clone();
+    let value = args[1].value().first().unwrap().clone();
+    let mut expiry = None;
+    if args.len() > 2 {
+        let expiry_type = args[2].value().first().unwrap().to_lowercase();
+        match expiry_type.as_str() {
+            "ex" => {
+                let secs = args[3].value().first().unwrap().parse().unwrap();
+                expiry = Some(Instant::now() + Duration::from_secs(secs));
+            }
+            "px" => {
+                let millis = args[3].value().first().unwrap().parse().unwrap();
+                expiry = Some(Instant::now() + Duration::from_millis(millis));
+            }
+            _ => {
+                expiry = None;
+            }
+        }
+    }
+    store.lock().await.insert(key, (value, expiry));
     Value::SimpleString("OK".to_string())
 }
 async fn handle_get(args: Vec<Value>, store: Store) -> Value {
     let value = match store.lock().await.get(args[0].value().first().unwrap()) {
-        Some(s) => Value::BulkString(Some(s.clone())),
+        Some(s) => Value::BulkString(Some(s.0.clone())),
         None => Value::BulkString(None),
     };
     value
@@ -102,11 +119,6 @@ fn unpack_bulk_str(value: Value) -> Result<String> {
     }
 }
 
-
-
-
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,14 +138,14 @@ mod tests {
     #[tokio::test]
     async fn test_set_command() {
         let store = create_store();
-        
+
         let args = vec![bulk("key1"), bulk("value1")];
-        
+
         let response = handle_set(args, store.clone()).await;
 
         assert_eq!(response, Value::SimpleString("OK".to_string()));
         let map = store.lock().await;
-        assert_eq!(map.get("key1"), Some(&"value1".to_string()));
+        assert_eq!(map.get("key1").unwrap().0, "value1".to_string());
     }
 
     #[tokio::test]
@@ -144,7 +156,7 @@ mod tests {
         store
             .lock()
             .await
-            .insert("key1".to_string(), "value1".to_string());
+            .insert("key1".to_string(), ("value1".to_string(), None));
 
         let args = vec![bulk("key1")];
 
