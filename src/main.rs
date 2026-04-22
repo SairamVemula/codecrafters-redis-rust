@@ -223,7 +223,7 @@ async fn handle_llen(args: Vec<RespValue>, store: Store) -> RespValue {
     match entry {
         Some((value, _)) => RespValue::Integer(value.len() as isize),
 
-        None => RespValue::Array(vec![]),
+        None => RespValue::Integer(0),
     }
 }
 
