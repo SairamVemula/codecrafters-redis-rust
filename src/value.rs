@@ -1,4 +1,7 @@
-use std::{cmp::min, time::Instant};
+use std::{
+    cmp::{max, min},
+    time::Instant,
+};
 
 use crate::resp::RespValue;
 
@@ -35,18 +38,29 @@ impl Value {
             ),
         }
     }
-    pub fn lrange(&mut self, start: usize, end: usize) -> Result<RespValue, String> {
-        if start > end {
-            return Ok(RespValue::Array(vec![]));
-        }
-
+    pub fn lrange(&mut self, start: isize, end: isize) -> Result<RespValue, String> {
         match self {
-            Self::List(v) => Ok(RespValue::Array(
-                v[start..=min(end, v.len() - 1)]
-                    .iter()
-                    .map(|v| RespValue::BulkString(Some(v.clone())))
-                    .collect(),
-            )),
+            Self::List(v) => {
+                let len = v.len() as isize;
+                let mut start = if start < 0 { len + start } else { start };
+                let mut end = if end < 0 { len + end } else { end };
+                start = max(start, 0);
+                end = min(end, len - 1);
+
+                if start > end {
+                    return Ok(RespValue::Array(vec![]));
+                }
+
+                let start_usize = start as usize;
+                let end_usize = end as usize;
+
+                Ok(RespValue::Array(
+                    v[start_usize..=end_usize]
+                        .iter()
+                        .map(|v| RespValue::BulkString(Some(v.clone())))
+                        .collect(),
+                ))
+            }
             _ => Err("WRONGTYPE".into()),
         }
     }

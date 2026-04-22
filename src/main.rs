@@ -157,8 +157,8 @@ async fn handle_rpush(args: Vec<RespValue>, store: Store) -> RespValue {
 
 async fn handle_lrange(args: Vec<RespValue>, store: Store) -> RespValue {
     let key = args[0].to_string();
-    let start = args[1].to_string().parse::<usize>().unwrap();
-    let end = args[2].to_string().parse::<usize>().unwrap();
+    let start = args[1].to_string().parse::<isize>().unwrap();
+    let end = args[2].to_string().parse::<isize>().unwrap();
 
     let mut store_guard = store.lock().await;
 
