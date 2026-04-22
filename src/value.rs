@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::{cmp::min, time::Instant};
 
 use crate::resp::RespValue;
 
@@ -36,9 +36,13 @@ impl Value {
         }
     }
     pub fn lrange(&mut self, start: usize, end: usize) -> Result<RespValue, String> {
+        if start > end {
+            return Ok(RespValue::Array(vec![]));
+        }
+
         match self {
             Self::List(v) => Ok(RespValue::Array(
-                v[start..=end]
+                v[start..=min(end, v.len())]
                     .iter()
                     .map(|v| RespValue::BulkString(Some(v.clone())))
                     .collect(),
