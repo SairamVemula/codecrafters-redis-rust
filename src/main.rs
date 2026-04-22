@@ -131,8 +131,9 @@ async fn handle_rpush(args: Vec<RespValue>, store: Store) -> RespValue {
                 if Instant::now() > *ex {
                     store_guard.remove(&key);
                     let list = Value::List(values);
+                    let len = list.len();
                     store_guard.insert(key, (list, None));
-                    return RespValue::Integer(1);
+                    return RespValue::Integer(len as isize);
                 }
             }
             match value {
@@ -146,8 +147,9 @@ async fn handle_rpush(args: Vec<RespValue>, store: Store) -> RespValue {
 
         None => {
             let list = Value::List(values);
+            let len = list.len();
             store_guard.insert(key, (list, None));
-            RespValue::Integer(1)
+            RespValue::Integer(len as isize)
         }
     }
 }

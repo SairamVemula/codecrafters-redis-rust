@@ -17,6 +17,12 @@ impl Value {
             _ => "".to_string(),
         }
     }
+    pub fn len(&self) -> usize{
+        match self {
+            Self::Text(s) => s.len(),
+            Self::List(v) => v.len()
+        }
+    }
     // pub fn rpush(&mut self, v: String) -> Result<usize, String> {
     //     match self {
     //         Value::List(list) => {
