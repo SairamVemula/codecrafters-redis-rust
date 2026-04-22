@@ -73,9 +73,8 @@ async fn handle_set(args: Vec<Value>, store: Store) -> Value {
         .await
         .insert(
             args[0].value().first().unwrap().clone(),
-            args[0].value().first().unwrap().clone(),
-        )
-        .unwrap();
+            args[1].value().first().unwrap().clone(),
+        );
     Value::SimpleString("OK".to_string())
 }
 async fn handle_get(args: Vec<Value>, store: Store) -> Value {
@@ -100,5 +99,68 @@ fn unpack_bulk_str(value: Value) -> Result<String> {
     match value {
         Value::BulkString(Some(s)) => Ok(s),
         _ => Err(anyhow::anyhow!("Expected command to be a bulk string")),
+    }
+}
+
+
+
+
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use resp::Value;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use tokio::sync::Mutex;
+
+    fn create_store() -> Store {
+        Arc::new(Mutex::new(HashMap::new()))
+    }
+
+    fn bulk(val: &str) -> Value {
+        Value::BulkString(Some(val.to_string()))
+    }
+
+    #[tokio::test]
+    async fn test_set_command() {
+        let store = create_store();
+        
+        let args = vec![bulk("key1"), bulk("value1")];
+        
+        let response = handle_set(args, store.clone()).await;
+
+        assert_eq!(response, Value::SimpleString("OK".to_string()));
+        let map = store.lock().await;
+        assert_eq!(map.get("key1"), Some(&"value1".to_string()));
+    }
+
+    #[tokio::test]
+    async fn test_get_existing_key() {
+        let store = create_store();
+
+        // Pre-insert value
+        store
+            .lock()
+            .await
+            .insert("key1".to_string(), "value1".to_string());
+
+        let args = vec![bulk("key1")];
+
+        let response = handle_get(args, store.clone()).await;
+
+        assert_eq!(response, Value::BulkString(Some("value1".to_string())));
+    }
+
+    #[tokio::test]
+    async fn test_get_missing_key() {
+        let store = create_store();
+
+        let args = vec![bulk("missing")];
+
+        let response = handle_get(args, store.clone()).await;
+
+        assert_eq!(response, Value::BulkString(None));
     }
 }

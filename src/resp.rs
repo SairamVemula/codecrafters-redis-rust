@@ -5,7 +5,7 @@ use tokio::{
     net::TcpStream,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     SimpleString(String),
     BulkString(Option<String>),
