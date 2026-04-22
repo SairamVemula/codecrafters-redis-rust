@@ -17,7 +17,7 @@ impl Value {
         match self {
             Value::SimpleString(s) => format!("+{}\r\n", s),
             Value::BulkString(Some(s)) => format!("${}\r\n{}\r\n", s.chars().count(), s),
-            Value::BulkString(None) => format!("$-1\r\n\r\n"),
+            Value::BulkString(None) => format!("$-1\r\n"),
             _ => panic!("Value serialize failed"),
         }
     }
