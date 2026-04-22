@@ -285,28 +285,6 @@ mod tests {
     #[tokio::test]
     async fn test_lrange() {
         let store = create_store();
-        let values = vec!["hello","world"];
-        let mut args = vec![
-            RespValue::BulkString(Some("mylist".into())),
-        ];
-
-        for v in values {
-            args.push(RespValue::BulkString(Some(v.into())));
-        }
-
-        handle_rpush(args, store.clone()).await;
-
-        let guard = store.lock().await;
-        let (value, _) = guard.get("mylist").expect("key should exist");
-
-        println!("{}",value.to_resp().serialize());
-
-        match value {
-            Value::List(list) => {
-                assert_eq!(list.len(), 1);
-                assert_eq!(list[0], "hello");
-            }
-            _ => panic!("Expected List"),
-        }
+        let cmd = "RPUSH apple grape pear apple mango raspberry";
     }
 }

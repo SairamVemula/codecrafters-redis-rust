@@ -42,7 +42,7 @@ impl Value {
 
         match self {
             Self::List(v) => Ok(RespValue::Array(
-                v[start..=min(end, v.len())]
+                v[start..=min(end, v.len() - 1)]
                     .iter()
                     .map(|v| RespValue::BulkString(Some(v.clone())))
                     .collect(),
