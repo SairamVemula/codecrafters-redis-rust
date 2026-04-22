@@ -95,11 +95,26 @@ async fn handle_set(args: Vec<Value>, store: Store) -> Value {
     Value::SimpleString("OK".to_string())
 }
 async fn handle_get(args: Vec<Value>, store: Store) -> Value {
-    let value = match store.lock().await.get(args[0].value().first().unwrap()) {
-        Some(s) => Value::BulkString(Some(s.0.clone())),
+    let key = args[0]
+        .value()
+        .first()
+        .unwrap()
+        .clone();
+
+    let mut store_guard = store.lock().await;
+
+    match store_guard.get(&key) {
+        Some((value, expiry)) => {
+            if let Some(ex) = expiry {
+                if Instant::now() > *ex {
+                    store_guard.remove(&key);
+                    return Value::BulkString(None);
+                }
+            }
+            Value::BulkString(Some(value.clone()))
+        }
         None => Value::BulkString(None),
-    };
-    value
+    }
 }
 
 fn extract_command(value: Value) -> Result<(String, Vec<Value>)> {
