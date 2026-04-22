@@ -67,12 +67,7 @@ impl Value {
 
     pub fn lpop(&mut self) -> Result<RespValue, String> {
         match self {
-            Self::List(arr) => {
-                Ok(match arr.pop() {
-                    Some(poped) => RespValue::BulkString(Some(poped)),
-                    None => RespValue::BulkString(None)
-                })
-            }
+            Self::List(arr) => Ok(RespValue::BulkString(Some(arr.remove(0)))),
             _ => Err("WRONGTYPE".into()),
             
         }
