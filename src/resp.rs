@@ -8,16 +8,26 @@ use tokio::{
 #[derive(Clone, Debug)]
 pub enum Value {
     SimpleString(String),
-    BulkString(String),
-    Array(Vec<Value>),
+    BulkString(Option<String>),
+    Array(Vec<Value>)
 }
 
 impl Value {
     pub fn serialize(&self) -> String {
         match self {
             Value::SimpleString(s) => format!("+{}\r\n", s),
-            Value::BulkString(s) => format!("${}\r\n{}\r\n", s.chars().count(), s),
+            Value::BulkString(Some(s)) => format!("${}\r\n{}\r\n", s.chars().count(), s),
+            Value::BulkString(None) => format!("$-1\r\n\r\n"),
             _ => panic!("Value serialize failed"),
+        }
+    }
+
+    pub fn value(&self) -> Vec<String> {
+        match self {
+            Value::SimpleString(s) => vec![s.clone()],
+            Value::BulkString(Some(s)) => vec![s.clone()],
+            Value::Array(arr) => arr.iter().map(|a| a.value().first().unwrap().clone()).collect(),
+            _ => vec![],
         }
     }
 }
@@ -78,7 +88,7 @@ fn parse_bulk_message(buffer: BytesMut) -> Result<(Value, usize)> {
 
     Ok((
         Value::BulkString(
-            String::from_utf8(buffer[next_pointer..end_of_bulk_string].to_vec()).unwrap(),
+            Some(String::from_utf8(buffer[next_pointer..end_of_bulk_string].to_vec()).unwrap()),
         ),
         end_of_bulk_string + 2,
     ))
