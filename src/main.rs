@@ -6,15 +6,18 @@ use std::{
 };
 
 use anyhow::Result;
-use resp::Value;
+use resp::RespValue;
 use tokio::{
     net::{TcpListener, TcpStream},
     sync::Mutex,
 };
 
-mod resp;
+use crate::value::{Value, ValueWithExpiry};
 
-type Store = Arc<Mutex<HashMap<String, (String, Option<Instant>)>>>;
+mod resp;
+mod value;
+
+type Store = Arc<Mutex<HashMap<String, ValueWithExpiry>>>;
 
 #[tokio::main]
 async fn main() {
@@ -55,10 +58,11 @@ async fn handle_connection(mut _stream: TcpStream, store: Store) {
         let response = if let Some(v) = value {
             let (command, args) = extract_command(v).unwrap();
             match command.to_lowercase().as_str() {
-                "ping" => Value::SimpleString("PONG".to_string()),
+                "ping" => RespValue::SimpleString("PONG".to_string()),
                 "echo" => args.first().unwrap().clone(),
                 "set" => handle_set(args, store.clone()).await,
                 "get" => handle_get(args, store.clone()).await,
+                "rpush" => handle_rpush(args, store.clone()).await,
                 c => panic!("Cannot handle command {}", c),
             }
         } else {
@@ -71,19 +75,19 @@ async fn handle_connection(mut _stream: TcpStream, store: Store) {
     }
 }
 
-async fn handle_set(args: Vec<Value>, store: Store) -> Value {
-    let key = args[0].value().first().unwrap().clone();
-    let value = args[1].value().first().unwrap().clone();
+async fn handle_set(args: Vec<RespValue>, store: Store) -> RespValue {
+    let key = args[0].to_string();
+    let value = args[1].to_string();
     let mut expiry = None;
     if args.len() > 2 {
-        let expiry_type = args[2].value().first().unwrap().to_lowercase();
+        let expiry_type = args[2].to_string().to_lowercase();
         match expiry_type.as_str() {
             "ex" => {
-                let secs = args[3].value().first().unwrap().parse().unwrap();
+                let secs = args[3].to_string().parse().unwrap();
                 expiry = Some(Instant::now() + Duration::from_secs(secs));
             }
             "px" => {
-                let millis = args[3].value().first().unwrap().parse().unwrap();
+                let millis = args[3].to_string().parse().unwrap();
                 expiry = Some(Instant::now() + Duration::from_millis(millis));
             }
             _ => {
@@ -91,15 +95,11 @@ async fn handle_set(args: Vec<Value>, store: Store) -> Value {
             }
         }
     }
-    store.lock().await.insert(key, (value, expiry));
-    Value::SimpleString("OK".to_string())
+    store.lock().await.insert(key, (Value::Text(value), expiry));
+    RespValue::SimpleString("OK".to_string())
 }
-async fn handle_get(args: Vec<Value>, store: Store) -> Value {
-    let key = args[0]
-        .value()
-        .first()
-        .unwrap()
-        .clone();
+async fn handle_get(args: Vec<RespValue>, store: Store) -> RespValue {
+    let key = args[0].to_string();
 
     let mut store_guard = store.lock().await;
 
@@ -108,18 +108,53 @@ async fn handle_get(args: Vec<Value>, store: Store) -> Value {
             if let Some(ex) = expiry {
                 if Instant::now() > *ex {
                     store_guard.remove(&key);
-                    return Value::BulkString(None);
+                    return RespValue::BulkString(None);
                 }
             }
-            Value::BulkString(Some(value.clone()))
+            RespValue::BulkString(Some(value.to_string()))
         }
-        None => Value::BulkString(None),
+        None => RespValue::BulkString(None),
     }
 }
 
-fn extract_command(value: Value) -> Result<(String, Vec<Value>)> {
+async fn handle_rpush(args: Vec<RespValue>, store: Store) -> RespValue {
+    let key = args[0].to_string();
+    let v = args[1].to_string();
+
+    let mut store_guard = store.lock().await;
+
+    let entry = store_guard.get_mut(&key);
+
+    match entry {
+        Some((value, expiry)) => {
+            if let Some(ex) = expiry {
+                if Instant::now() > *ex {
+                    store_guard.remove(&key);
+                    let list = Value::List(vec![v]);
+                    store_guard.insert(key, (list, None));
+                    return RespValue::Integer(1);
+                }
+            }
+            match value {
+                Value::List(list) => {
+                    list.push(v);
+                    RespValue::Integer(list.len() as isize)
+                }
+                _ => RespValue::Error("WRONGTYPE".into()),
+            }
+        }
+
+        None => {
+            let list = Value::List(vec![v]);
+            store_guard.insert(key, (list, None));
+            RespValue::Integer(1)
+        }
+    }
+}
+
+fn extract_command(value: RespValue) -> Result<(String, Vec<RespValue>)> {
     match value {
-        Value::Array(a) => Ok((
+        RespValue::Array(a) => Ok((
             unpack_bulk_str(a.first().unwrap().clone())?,
             a.into_iter().skip(1).collect(),
         )),
@@ -127,9 +162,9 @@ fn extract_command(value: Value) -> Result<(String, Vec<Value>)> {
     }
 }
 
-fn unpack_bulk_str(value: Value) -> Result<String> {
+fn unpack_bulk_str(value: RespValue) -> Result<String> {
     match value {
-        Value::BulkString(Some(s)) => Ok(s),
+        RespValue::BulkString(Some(s)) => Ok(s),
         _ => Err(anyhow::anyhow!("Expected command to be a bulk string")),
     }
 }
@@ -137,7 +172,7 @@ fn unpack_bulk_str(value: Value) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use resp::Value;
+    use resp::RespValue;
     use std::collections::HashMap;
     use std::sync::Arc;
     use tokio::sync::Mutex;
@@ -146,8 +181,8 @@ mod tests {
         Arc::new(Mutex::new(HashMap::new()))
     }
 
-    fn bulk(val: &str) -> Value {
-        Value::BulkString(Some(val.to_string()))
+    fn bulk(val: &str) -> RespValue {
+        RespValue::BulkString(Some(val.to_string()))
     }
 
     #[tokio::test]
@@ -158,9 +193,9 @@ mod tests {
 
         let response = handle_set(args, store.clone()).await;
 
-        assert_eq!(response, Value::SimpleString("OK".to_string()));
+        assert_eq!(response, RespValue::SimpleString("OK".to_string()));
         let map = store.lock().await;
-        assert_eq!(map.get("key1").unwrap().0, "value1".to_string());
+        assert_eq!(map.get("key1").unwrap().0.to_string(), "value1".to_string());
     }
 
     #[tokio::test]
@@ -168,16 +203,16 @@ mod tests {
         let store = create_store();
 
         // Pre-insert value
-        store
-            .lock()
-            .await
-            .insert("key1".to_string(), ("value1".to_string(), None));
+        store.lock().await.insert(
+            "key1".to_string(),
+            (Value::Text("value1".to_string()), None),
+        );
 
         let args = vec![bulk("key1")];
 
         let response = handle_get(args, store.clone()).await;
 
-        assert_eq!(response, Value::BulkString(Some("value1".to_string())));
+        assert_eq!(response, RespValue::BulkString(Some("value1".to_string())));
     }
 
     #[tokio::test]
@@ -188,6 +223,36 @@ mod tests {
 
         let response = handle_get(args, store.clone()).await;
 
-        assert_eq!(response, Value::BulkString(None));
+        assert_eq!(response, RespValue::BulkString(None));
+    }
+
+    #[tokio::test]
+    async fn test_rpush_creates_new_list() {
+        let store = create_store();
+
+        let args = vec![
+            RespValue::BulkString(Some("mylist".into())),
+            RespValue::BulkString(Some("hello".into())),
+        ];
+
+        let result = handle_rpush(args, store.clone()).await;
+
+        match result {
+            RespValue::Integer(n) => {
+                assert_eq!(n, 1);
+            }
+            _ => panic!("Expected Integer reply"),
+        }
+
+        let guard = store.lock().await;
+        let (value, _) = guard.get("mylist").expect("key should exist");
+
+        match value {
+            Value::List(list) => {
+                assert_eq!(list.len(), 1);
+                assert_eq!(list[0], "hello");
+            }
+            _ => panic!("Expected List"),
+        }
     }
 }

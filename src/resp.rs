@@ -6,30 +6,65 @@ use tokio::{
 };
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Value {
+pub enum RespValue {
     SimpleString(String),
     BulkString(Option<String>),
-    Array(Vec<Value>)
+    Array(Vec<RespValue>),
+    Integer(isize),
+    Error(String),
 }
 
-impl Value {
+impl RespValue {
     pub fn serialize(&self) -> String {
         match self {
-            Value::SimpleString(s) => format!("+{}\r\n", s),
-            Value::BulkString(Some(s)) => format!("${}\r\n{}\r\n", s.chars().count(), s),
-            Value::BulkString(None) => format!("$-1\r\n"),
+            RespValue::SimpleString(s) => format!("+{}\r\n", s),
+            RespValue::BulkString(Some(s)) => format!("${}\r\n{}\r\n", s.chars().count(), s),
+            RespValue::BulkString(None) => format!("$-1\r\n"),
+            RespValue::Integer(num) => format!(":{}\r\n", num),
+            RespValue::Error(s) => format!("-{}\r\n", s),
             _ => panic!("Value serialize failed"),
         }
     }
 
-    pub fn value(&self) -> Vec<String> {
+    // pub fn value(&self) -> Vec<String> {
+    //     match self {
+    //         RespValue::SimpleString(s) => vec![s.clone()],
+    //         RespValue::BulkString(Some(s)) => vec![s.clone()],
+    //         RespValue::Array(arr) => arr.iter().map(|a| a.value().first().unwrap().clone()).collect(),
+    //         _ => vec![],
+    //     }
+    // }
+
+    pub fn to_string(&self) -> String {
         match self {
-            Value::SimpleString(s) => vec![s.clone()],
-            Value::BulkString(Some(s)) => vec![s.clone()],
-            Value::Array(arr) => arr.iter().map(|a| a.value().first().unwrap().clone()).collect(),
-            _ => vec![],
+            RespValue::SimpleString(s) => s.clone(),
+            RespValue::BulkString(Some(s)) => s.clone(),
+            RespValue::Integer(num) => num.to_string(),
+            RespValue::Array(arr) => arr
+                .iter()
+                .map(|a| a.to_string())
+                .collect::<Vec<_>>()
+                .join(", "),
+            RespValue::Error(s) => s.clone(),
+            _ => panic!("to_string not implemented"),
         }
     }
+
+    pub fn to_vec(&self) -> Result<Vec<String>> {
+        match self {
+            RespValue::Array(arr) => Ok(arr.iter().map(|a| a.to_string()).collect::<Vec<String>>()),
+            _ => Err(anyhow::anyhow!("WRONGTYPE")),
+        }
+    }
+
+    // pub fn value(&self) -> Vec<String> {
+    //     match self {
+    //         RespValue::SimpleString(s) => vec![s.clone()],
+    //         RespValue::BulkString(Some(s)) => vec![s.clone()],
+    //         RespValue::Array(arr) => arr.iter().map(|a| a.value().first().unwrap().clone()).collect(),
+    //         _ => vec![],
+    //     }
+    // }
 }
 
 pub struct RespHandler {
@@ -41,7 +76,7 @@ impl RespHandler {
         RespHandler { stream }
     }
 
-    pub async fn unserialize(&mut self) -> Result<Option<Value>> {
+    pub async fn unserialize(&mut self) -> Result<Option<RespValue>> {
         let mut buf = BytesMut::with_capacity(512);
         let bytes_read = self.stream.read_buf(&mut buf).await.unwrap();
 
@@ -54,13 +89,13 @@ impl RespHandler {
         Ok(Some(v))
     }
 
-    pub async fn write_value(&mut self, value: Value) -> Result<()> {
+    pub async fn write_value(&mut self, value: RespValue) -> Result<()> {
         self.stream.write(value.serialize().as_bytes()).await?;
         Ok(())
     }
 }
 
-fn parse_message(buffer: BytesMut) -> Result<(Value, usize)> {
+fn parse_message(buffer: BytesMut) -> Result<(RespValue, usize)> {
     match buffer[0] as char {
         '+' => parse_simple_message(buffer),
         '*' => parse_array_message(buffer),
@@ -69,15 +104,15 @@ fn parse_message(buffer: BytesMut) -> Result<(Value, usize)> {
     }
 }
 
-fn parse_simple_message(buffer: BytesMut) -> Result<(Value, usize)> {
+fn parse_simple_message(buffer: BytesMut) -> Result<(RespValue, usize)> {
     if let Some((word, len)) = read_until_crlf(&buffer[1..]) {
         let string = String::from_utf8(word.to_vec()).unwrap();
-        return Ok((Value::SimpleString(string), len + 1));
+        return Ok((RespValue::SimpleString(string), len + 1));
     }
     Err(anyhow::anyhow!("Invalid string {:?}", buffer))
 }
 
-fn parse_bulk_message(buffer: BytesMut) -> Result<(Value, usize)> {
+fn parse_bulk_message(buffer: BytesMut) -> Result<(RespValue, usize)> {
     let (len, next_pointer) = if let Some((word, len)) = read_until_crlf(&buffer[1..]) {
         let word_length = parse_int(word).unwrap();
         (word_length, len + 1)
@@ -87,28 +122,28 @@ fn parse_bulk_message(buffer: BytesMut) -> Result<(Value, usize)> {
     let end_of_bulk_string = next_pointer + len as usize;
 
     Ok((
-        Value::BulkString(
-            Some(String::from_utf8(buffer[next_pointer..end_of_bulk_string].to_vec()).unwrap()),
-        ),
+        RespValue::BulkString(Some(
+            String::from_utf8(buffer[next_pointer..end_of_bulk_string].to_vec()).unwrap(),
+        )),
         end_of_bulk_string + 2,
     ))
 }
 
-fn parse_array_message(buffer: BytesMut) -> Result<(Value, usize)> {
+fn parse_array_message(buffer: BytesMut) -> Result<(RespValue, usize)> {
     let (len, mut next_pointer) = if let Some((word, len)) = read_until_crlf(&buffer[1..]) {
         let word_length = parse_int(word).unwrap();
         (word_length, len + 1)
     } else {
         return Err(anyhow::anyhow!("Invalid string {:?}", buffer));
     };
-    let mut arr: Vec<Value> = vec![];
+    let mut arr: Vec<RespValue> = vec![];
 
     for _ in 0..len {
         let (value, len) = parse_bulk_message(BytesMut::from(&buffer[next_pointer..])).unwrap();
         arr.push(value);
         next_pointer += len
     }
-    Ok((Value::Array(arr), next_pointer))
+    Ok((RespValue::Array(arr), next_pointer))
 }
 
 fn read_until_crlf(buffer: &[u8]) -> Option<(&[u8], usize)> {
