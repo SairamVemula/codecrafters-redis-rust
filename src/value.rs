@@ -38,7 +38,7 @@ impl Value {
     pub fn lrange(&mut self, start: usize, end: usize) -> Result<RespValue, String> {
         match self {
             Self::List(v) => Ok(RespValue::Array(
-                v[start..end]
+                v[start..=end]
                     .iter()
                     .map(|v| RespValue::BulkString(Some(v.clone())))
                     .collect(),
