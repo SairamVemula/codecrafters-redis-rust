@@ -214,7 +214,6 @@ async fn handle_lrange(args: Vec<RespValue>, store: Store) -> RespValue {
     }
 }
 
-
 async fn handle_llen(args: Vec<RespValue>, store: Store) -> RespValue {
     let key = args[0].to_string();
 
@@ -228,24 +227,33 @@ async fn handle_llen(args: Vec<RespValue>, store: Store) -> RespValue {
     }
 }
 
-
 async fn handle_lpop(args: Vec<RespValue>, store: Store) -> RespValue {
     let key = args[0].to_string();
+    let pop_size = if args.len() > 1 {
+        args[1].to_string().parse::<usize>().unwrap()
+    } else {
+        1 as usize
+    };
 
     let mut store_guard = store.lock().await;
 
     let entry = store_guard.get_mut(&key);
     match entry {
-        Some((value, _)) =>match value.lpop() {
-            Ok(resp) => resp,
-            Err(_) =>RespValue::BulkString(None)
+        Some((value, _)) => {
+            let mut resps = vec![];
+            for _ in 0..pop_size {
+                let poped = match value.lpop() {
+                    Ok(resp) => resp,
+                    Err(_) => RespValue::BulkString(None),
+                };
+                resps.push(poped);
+            }
+            RespValue::Array(resps)
         }
-        ,
 
         None => RespValue::BulkString(None),
     }
 }
-
 
 fn extract_command(value: RespValue) -> Result<(String, Vec<RespValue>)> {
     match value {
