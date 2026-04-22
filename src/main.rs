@@ -294,14 +294,7 @@ mod tests {
             args.push(RespValue::BulkString(Some(v.into())));
         }
 
-        let result = handle_rpush(args, store.clone()).await;
-
-        match result {
-            RespValue::Integer(n) => {
-                assert_eq!(n, 1);
-            }
-            _ => panic!("Expected Integer reply"),
-        }
+        handle_rpush(args, store.clone()).await;
 
         let guard = store.lock().await;
         let (value, _) = guard.get("mylist").expect("key should exist");

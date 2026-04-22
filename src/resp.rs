@@ -22,7 +22,7 @@ impl RespValue {
             RespValue::BulkString(None) => format!("$-1\r\n"),
             RespValue::Integer(num) => format!(":{}\r\n", num),
             RespValue::Error(s) => format!("-{}\r\n", s),
-            RespValue::Array(arr) => format!("*{}\r\n{}", arr.len(), arr.iter().map(|a| a.to_string()).collect::<Vec<_>>().join("")),
+            RespValue::Array(arr) => format!("*{}\r\n{}", arr.len(), arr.iter().map(|a| a.serialize()).collect::<Vec<_>>().join("")),
             // _ => panic!("Value serialize failed"),
         }
     }
