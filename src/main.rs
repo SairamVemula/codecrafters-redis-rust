@@ -177,7 +177,8 @@ async fn handle_lpush(args: Vec<RespValue>, store: Store) -> RespValue {
             }
             match value {
                 Value::List(list) => {
-                    list.splice(0..0,values);
+                    values.reverse();
+                    list.splice(0..0, values);
                     RespValue::Integer(list.len() as isize)
                 }
                 _ => RespValue::Error("WRONGTYPE".into()),
@@ -202,16 +203,12 @@ async fn handle_lrange(args: Vec<RespValue>, store: Store) -> RespValue {
 
     let entry = store_guard.get_mut(&key);
     match entry {
-        Some((value, _)) => {
-            match value.lrange(start, end) {
-                Ok(resp) => resp,
-                Err(_) => RespValue::Array(vec![])
-            }
-        }
+        Some((value, _)) => match value.lrange(start, end) {
+            Ok(resp) => resp,
+            Err(_) => RespValue::Array(vec![]),
+        },
 
-        None => {
-            RespValue::Array(vec![])
-        }
+        None => RespValue::Array(vec![]),
     }
 }
 
@@ -319,7 +316,6 @@ mod tests {
         }
     }
 
-    
     #[tokio::test]
     async fn test_lrange() {
         let store = create_store();
