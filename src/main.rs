@@ -63,6 +63,7 @@ async fn handle_connection(mut _stream: TcpStream, store: Store) {
                 "set" => handle_set(args, store.clone()).await,
                 "get" => handle_get(args, store.clone()).await,
                 "rpush" => handle_rpush(args, store.clone()).await,
+                "lpush" => handle_lpush(args, store.clone()).await,
                 "lrange" => handle_lrange(args, store.clone()).await,
                 c => panic!("Cannot handle command {}", c),
             }
@@ -140,6 +141,43 @@ async fn handle_rpush(args: Vec<RespValue>, store: Store) -> RespValue {
             match value {
                 Value::List(list) => {
                     list.append(&mut values);
+                    RespValue::Integer(list.len() as isize)
+                }
+                _ => RespValue::Error("WRONGTYPE".into()),
+            }
+        }
+
+        None => {
+            let list = Value::List(values);
+            let len = list.len();
+            store_guard.insert(key, (list, None));
+            RespValue::Integer(len as isize)
+        }
+    }
+}
+
+async fn handle_lpush(args: Vec<RespValue>, store: Store) -> RespValue {
+    let key = args[0].to_string();
+    let mut values: Vec<String> = args[1..].iter().map(|v| v.to_string()).collect();
+
+    let mut store_guard = store.lock().await;
+
+    let entry = store_guard.get_mut(&key);
+
+    match entry {
+        Some((value, expiry)) => {
+            if let Some(ex) = expiry {
+                if Instant::now() > *ex {
+                    store_guard.remove(&key);
+                    let list = Value::List(values);
+                    let len = list.len();
+                    store_guard.insert(key, (list, None));
+                    return RespValue::Integer(len as isize);
+                }
+            }
+            match value {
+                Value::List(list) => {
+                    list.splice(0..0,values);
                     RespValue::Integer(list.len() as isize)
                 }
                 _ => RespValue::Error("WRONGTYPE".into()),
