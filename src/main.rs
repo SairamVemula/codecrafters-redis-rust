@@ -248,7 +248,10 @@ async fn handle_lpop(args: Vec<RespValue>, store: Store) -> RespValue {
                 };
                 resps.push(poped);
             }
-            RespValue::Array(resps)
+            if resps.len() > 1  {
+                return RespValue::Array(resps);
+            }
+            resps[0].clone()
         }
 
         None => RespValue::BulkString(None),
