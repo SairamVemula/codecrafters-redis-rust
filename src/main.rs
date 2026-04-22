@@ -119,7 +119,7 @@ async fn handle_get(args: Vec<RespValue>, store: Store) -> RespValue {
 
 async fn handle_rpush(args: Vec<RespValue>, store: Store) -> RespValue {
     let key = args[0].to_string();
-    let v = args[1].to_string();
+    let mut values: Vec<String> = args[1..].iter().map(|v| v.to_string()).collect();
 
     let mut store_guard = store.lock().await;
 
@@ -130,14 +130,14 @@ async fn handle_rpush(args: Vec<RespValue>, store: Store) -> RespValue {
             if let Some(ex) = expiry {
                 if Instant::now() > *ex {
                     store_guard.remove(&key);
-                    let list = Value::List(vec![v]);
+                    let list = Value::List(values);
                     store_guard.insert(key, (list, None));
                     return RespValue::Integer(1);
                 }
             }
             match value {
                 Value::List(list) => {
-                    list.push(v);
+                    list.append(&mut values);
                     RespValue::Integer(list.len() as isize)
                 }
                 _ => RespValue::Error("WRONGTYPE".into()),
@@ -145,7 +145,7 @@ async fn handle_rpush(args: Vec<RespValue>, store: Store) -> RespValue {
         }
 
         None => {
-            let list = Value::List(vec![v]);
+            let list = Value::List(values);
             store_guard.insert(key, (list, None));
             RespValue::Integer(1)
         }
