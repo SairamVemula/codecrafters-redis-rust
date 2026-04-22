@@ -22,7 +22,8 @@ impl RespValue {
             RespValue::BulkString(None) => format!("$-1\r\n"),
             RespValue::Integer(num) => format!(":{}\r\n", num),
             RespValue::Error(s) => format!("-{}\r\n", s),
-            _ => panic!("Value serialize failed"),
+            RespValue::Array(arr) => format!("*{}\r\n{}", arr.len(), arr.iter().map(|a| a.to_string()).collect::<Vec<_>>().join("")),
+            // _ => panic!("Value serialize failed"),
         }
     }
 
@@ -44,18 +45,18 @@ impl RespValue {
                 .iter()
                 .map(|a| a.to_string())
                 .collect::<Vec<_>>()
-                .join(", "),
+                .join("\n"),
             RespValue::Error(s) => s.clone(),
             _ => panic!("to_string not implemented"),
         }
     }
 
-    pub fn to_vec(&self) -> Result<Vec<String>> {
-        match self {
-            RespValue::Array(arr) => Ok(arr.iter().map(|a| a.to_string()).collect::<Vec<String>>()),
-            _ => Err(anyhow::anyhow!("WRONGTYPE")),
-        }
-    }
+    // pub fn to_vec(&self) -> Result<Vec<String>> {
+    //     match self {
+    //         RespValue::Array(arr) => Ok(arr.iter().map(|a| a.to_string()).collect::<Vec<String>>()),
+    //         _ => Err(anyhow::anyhow!("WRONGTYPE")),
+    //     }
+    // }
 
     // pub fn value(&self) -> Vec<String> {
     //     match self {

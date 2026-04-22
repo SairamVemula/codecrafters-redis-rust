@@ -63,6 +63,7 @@ async fn handle_connection(mut _stream: TcpStream, store: Store) {
                 "set" => handle_set(args, store.clone()).await,
                 "get" => handle_get(args, store.clone()).await,
                 "rpush" => handle_rpush(args, store.clone()).await,
+                "lrange" => handle_lrange(args, store.clone()).await,
                 c => panic!("Cannot handle command {}", c),
             }
         } else {
@@ -150,6 +151,28 @@ async fn handle_rpush(args: Vec<RespValue>, store: Store) -> RespValue {
             let len = list.len();
             store_guard.insert(key, (list, None));
             RespValue::Integer(len as isize)
+        }
+    }
+}
+
+async fn handle_lrange(args: Vec<RespValue>, store: Store) -> RespValue {
+    let key = args[0].to_string();
+    let start = args[1].to_string().parse::<usize>().unwrap();
+    let end = args[2].to_string().parse::<usize>().unwrap();
+
+    let mut store_guard = store.lock().await;
+
+    let entry = store_guard.get_mut(&key);
+    match entry {
+        Some((value, _)) => {
+            match value.lrange(start, end) {
+                Ok(resp) => resp,
+                Err(_) => RespValue::Array(vec![])
+            }
+        }
+
+        None => {
+            RespValue::Array(vec![])
         }
     }
 }
@@ -248,6 +271,42 @@ mod tests {
 
         let guard = store.lock().await;
         let (value, _) = guard.get("mylist").expect("key should exist");
+
+        match value {
+            Value::List(list) => {
+                assert_eq!(list.len(), 1);
+                assert_eq!(list[0], "hello");
+            }
+            _ => panic!("Expected List"),
+        }
+    }
+
+    
+    #[tokio::test]
+    async fn test_lrange() {
+        let store = create_store();
+        let values = vec!["hello","world"];
+        let mut args = vec![
+            RespValue::BulkString(Some("mylist".into())),
+        ];
+
+        for v in values {
+            args.push(RespValue::BulkString(Some(v.into())));
+        }
+
+        let result = handle_rpush(args, store.clone()).await;
+
+        match result {
+            RespValue::Integer(n) => {
+                assert_eq!(n, 1);
+            }
+            _ => panic!("Expected Integer reply"),
+        }
+
+        let guard = store.lock().await;
+        let (value, _) = guard.get("mylist").expect("key should exist");
+
+        println!("{}",value.to_resp().serialize());
 
         match value {
             Value::List(list) => {
