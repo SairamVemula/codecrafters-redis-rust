@@ -66,6 +66,7 @@ async fn handle_connection(mut _stream: TcpStream, store: Store) {
                 "lpush" => handle_lpush(args, store.clone()).await,
                 "lrange" => handle_lrange(args, store.clone()).await,
                 "llen" => handle_llen(args, store.clone()).await,
+                "lpop" => handle_lpop(args, store.clone()).await,
                 c => panic!("Cannot handle command {}", c),
             }
         } else {
@@ -224,6 +225,24 @@ async fn handle_llen(args: Vec<RespValue>, store: Store) -> RespValue {
         Some((value, _)) => RespValue::Integer(value.len() as isize),
 
         None => RespValue::Integer(0),
+    }
+}
+
+
+async fn handle_lpop(args: Vec<RespValue>, store: Store) -> RespValue {
+    let key = args[0].to_string();
+
+    let mut store_guard = store.lock().await;
+
+    let entry = store_guard.get_mut(&key);
+    match entry {
+        Some((value, _)) =>match value.lpop() {
+            Ok(resp) => resp,
+            Err(_) =>RespValue::BulkString(None)
+        }
+        ,
+
+        None => RespValue::BulkString(None),
     }
 }
 

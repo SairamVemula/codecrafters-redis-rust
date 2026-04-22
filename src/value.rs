@@ -64,6 +64,19 @@ impl Value {
             _ => Err("WRONGTYPE".into()),
         }
     }
+
+    pub fn lpop(&mut self) -> Result<RespValue, String> {
+        match self {
+            Self::List(arr) => {
+                Ok(match arr.pop() {
+                    Some(poped) => RespValue::BulkString(Some(poped)),
+                    None => RespValue::BulkString(None)
+                })
+            }
+            _ => Err("WRONGTYPE".into()),
+            
+        }
+    }
     // pub fn rpush(&mut self, v: String) -> Result<usize, String> {
     //     match self {
     //         Value::List(list) => {
