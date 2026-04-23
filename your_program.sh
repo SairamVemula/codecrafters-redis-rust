@@ -1,24 +1,45 @@
-#!/bin/sh
-#
-# Use this script to run your program LOCALLY.
-#
-# Note: Changing this script WILL NOT affect how CodeCrafters runs your program.
-#
-# Learn more: https://codecrafters.io/program-interface
+#!/usr/bin/env bash
 
-set -e # Exit early if any commands fail
+set -euo pipefail
 
-# Copied from .codecrafters/compile.sh
-#
-# - Edit this to change how your program compiles locally
-# - Edit .codecrafters/compile.sh to change how your program compiles remotely
-(
-  cd "$(dirname "$0")" # Ensure compile steps are run within the repository directory
-  cargo build --release --target-dir=/tmp/codecrafters-build-redis-rust --manifest-path Cargo.toml
-)
+# Start Rust server
+cargo run > server.log 2>&1 &
+SERVER_PID=$!
 
-# Copied from .codecrafters/run.sh
-#
-# - Edit this to change how your program runs locally
-# - Edit .codecrafters/run.sh to change how your program runs remotely
-exec /tmp/codecrafters-build-redis-rust/release/codecrafters-redis "$@"
+# Ensure cleanup on exit
+trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+
+# Give server time to boot
+sleep 1
+
+echo "[test] BLPOP timeout test"
+OUT=$(redis-cli BLPOP mango 0.3)
+
+if [[ "$OUT" == "" ]]; then
+  echo "❌ Expected nil reply, got empty"
+else
+  echo "✔ BLPOP timeout behaved (got: $OUT)"
+fi
+
+echo "[test] Concurrent BLPOP + RPUSH"
+
+# Start blocking client
+redis-cli BLPOP mango 0.3 > client1.log &
+CLIENT1_PID=$!
+
+# Let it block
+sleep 0.1
+
+# Push value
+redis-cli RPUSH mango pear > client2.log
+
+# Wait for unblock
+wait $CLIENT1_PID
+
+echo "✔ Concurrent test done"
+
+echo "---- client1.log ----"
+cat client1.log
+
+echo "---- server.log ----"
+cat server.log

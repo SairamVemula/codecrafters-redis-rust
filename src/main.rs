@@ -144,11 +144,13 @@ async fn handle_rpush(args: Vec<RespValue>, state: SharedState) -> RespValue {
             if waiter
                 .send(RespValue::Array(Some(VecDeque::from(vec![
                     RespValue::BulkString(Some(key.clone())),
-                    RespValue::BulkString(Some(value)),
+                    RespValue::BulkString(Some(value.clone())),
                 ]))))
                 .is_ok()
             {
                 served += 1;
+            } else {
+                values.push_front(value);
             }
             if values.len() == 0 {
                 break;
@@ -202,11 +204,13 @@ async fn handle_lpush(args: Vec<RespValue>, state: SharedState) -> RespValue {
             if waiter
                 .send(RespValue::Array(Some(VecDeque::from(vec![
                     RespValue::BulkString(Some(key.clone())),
-                    RespValue::BulkString(Some(value)),
+                    RespValue::BulkString(Some(value.clone())),
                 ]))))
                 .is_ok()
             {
                 served += 1;
+            } else {
+                values.push_front(value);
             }
             if values.len() == 0 {
                 break;
@@ -326,12 +330,13 @@ async fn handle_blpop(args: Vec<RespValue>, state: SharedState) -> RespValue {
         }
 
         state_guard.waiters.entry(key).or_default().push_back(tx);
+        println!("{:?}", state_guard.waiters);
     }
 
     let result = if timeout == 0.0 {
         rx.await.ok()
     } else {
-        tokio::time::timeout(Duration::from_millis((timeout * 1000.0) as u64), rx)
+        tokio::time::timeout(Duration::from_secs_f64(timeout), rx)
             .await
             .ok()
             .and_then(|r| r.ok())
@@ -368,16 +373,16 @@ mod tests {
     use std::sync::Arc;
     use tokio::sync::Mutex;
 
-    fn create_store() -> SharedState {
-        Arc::new(Mutex::new(AppState {
-            store: HashMap::new(),
-            waiters: HashMap::new(),
-        }))
-    }
+    // fn create_store() -> SharedState {
+    //     Arc::new(Mutex::new(AppState {
+    //         store: HashMap::new(),
+    //         waiters: HashMap::new(),
+    //     }))
+    // }
 
-    fn bulk(val: &str) -> RespValue {
-        RespValue::BulkString(Some(val.to_string()))
-    }
+    // fn bulk(val: &str) -> RespValue {
+    //     RespValue::BulkString(Some(val.to_string()))
+    // }
 
     // #[tokio::test]
     // async fn test_set_command() {
@@ -466,7 +471,7 @@ mod tests {
 
         // Helper to send RESP command
         async fn send_cmd(stream: &mut TcpStream, cmd: &str) {
-            println!("send_cmd\n {}",cmd);
+            println!("send_cmd\n {}", cmd);
             stream.write_all(cmd.as_bytes()).await.unwrap();
         }
 
@@ -484,36 +489,31 @@ mod tests {
         let mut c3 = TcpStream::connect("127.0.0.1:6379").await.unwrap();
 
         // BLPOP apple 0 (client 1)
-        let blpop_cmd = "*3\r\n$5\r\nBLPOP\r\n$5\r\napple\r\n$1\r\n0\r\n";
+        let blpop_cmd = "*3\r\n$5\r\nBLPOP\r\n$5\r\napple\r\n$1\r\n1\r\n";
         send_cmd(&mut c1, blpop_cmd).await;
 
+        // Small delay to ensure both are blocked
+        sleep(Duration::from_secs_f64(1.0)).await;
+        let r1 = read_response(&mut c1).await;
+
+        println!("r1 => {:?}", r1);
         // BLPOP apple 0 (client 2)
         send_cmd(&mut c2, blpop_cmd).await;
-
-        // Small delay to ensure both are blocked
-        sleep(Duration::from_millis(100)).await;
 
         // RPUSH apple banana (client 3)
         let rpush_cmd = "*3\r\n$5\r\nRPUSH\r\n$5\r\napple\r\n$6\r\nbanana\r\n";
         send_cmd(&mut c3, rpush_cmd).await;
 
         // Read responses
-        let r1 = read_response(&mut c1).await;
         let r2 = read_response(&mut c2).await;
-
-        // Exactly ONE should receive a response
-        let responses = vec![r1.clone(), r2.clone()]
-            .into_iter()
-            .filter(|r| r.is_some())
-            .count();
-        println!("r1 => {:?}", r1);
         println!("r2 => {:?}", r2);
-        assert_eq!(responses, 1, "Only one client should be unblocked");
+        // assert_eq!(responses, 1, "Only one client should be unblocked");
 
         let resp = r1.or(r2).unwrap();
 
         // Expected BLPOP response:
         // *2\r\n$5\r\napple\r\n$6\r\nbanana\r\n
+        assert!(false);
         assert!(
             resp.contains("apple") && resp.contains("banana"),
             "Response should contain key and value"
