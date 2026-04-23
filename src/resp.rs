@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use anyhow::{Ok, Result};
 use bytes::BytesMut;
 use tokio::{
@@ -9,7 +11,7 @@ use tokio::{
 pub enum RespValue {
     SimpleString(String),
     BulkString(Option<String>),
-    Array(Vec<RespValue>),
+    Array(VecDeque<RespValue>),
     Integer(isize),
     Error(String),
 }
@@ -137,11 +139,11 @@ fn parse_array_message(buffer: BytesMut) -> Result<(RespValue, usize)> {
     } else {
         return Err(anyhow::anyhow!("Invalid string {:?}", buffer));
     };
-    let mut arr: Vec<RespValue> = vec![];
+    let mut arr = VecDeque::new();
 
     for _ in 0..len {
         let (value, len) = parse_bulk_message(BytesMut::from(&buffer[next_pointer..])).unwrap();
-        arr.push(value);
+        arr.push_back(value);
         next_pointer += len
     }
     Ok((RespValue::Array(arr), next_pointer))

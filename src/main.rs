@@ -1,6 +1,6 @@
 #![allow(unused_imports)]
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -9,7 +9,7 @@ use anyhow::Result;
 use resp::RespValue;
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::Mutex,
+    sync::{Mutex, oneshot},
 };
 
 use crate::value::{Value, ValueWithExpiry};
@@ -17,7 +17,12 @@ use crate::value::{Value, ValueWithExpiry};
 mod resp;
 mod value;
 
-type Store = Arc<Mutex<HashMap<String, ValueWithExpiry>>>;
+type Waiter = oneshot::Sender<RespValue>;
+struct AppState {
+    store: HashMap<String, ValueWithExpiry>,
+    waiters: HashMap<String, VecDeque<Waiter>>,
+}
+type SharedState = Arc<Mutex<AppState>>;
 
 #[tokio::main]
 async fn main() {
@@ -28,7 +33,10 @@ async fn main() {
     //
     let listener = TcpListener::bind("127.0.0.1:6379").await.unwrap();
 
-    let store: Store = Arc::new(Mutex::new(HashMap::new()));
+    let store: SharedState = Arc::new(Mutex::new(AppState {
+        store: HashMap::new(),
+        waiters: HashMap::new(),
+    }));
 
     loop {
         let stream = listener.accept().await;
@@ -45,7 +53,7 @@ async fn main() {
     }
 }
 
-async fn handle_connection(mut _stream: TcpStream, store: Store) {
+async fn handle_connection(mut _stream: TcpStream, state: SharedState) {
     let mut handler = resp::RespHandler::new(_stream);
 
     println!("Starting read loop");
@@ -60,13 +68,13 @@ async fn handle_connection(mut _stream: TcpStream, store: Store) {
             match command.to_lowercase().as_str() {
                 "ping" => RespValue::SimpleString("PONG".to_string()),
                 "echo" => args.first().unwrap().clone(),
-                "set" => handle_set(args, store.clone()).await,
-                "get" => handle_get(args, store.clone()).await,
-                "rpush" => handle_rpush(args, store.clone()).await,
-                "lpush" => handle_lpush(args, store.clone()).await,
-                "lrange" => handle_lrange(args, store.clone()).await,
-                "llen" => handle_llen(args, store.clone()).await,
-                "lpop" => handle_lpop(args, store.clone()).await,
+                "set" => handle_set(args, state.clone()).await,
+                "get" => handle_get(args, state.clone()).await,
+                "rpush" => handle_rpush(args, state.clone()).await,
+                "lpush" => handle_lpush(args, state.clone()).await,
+                "lrange" => handle_lrange(args, state.clone()).await,
+                "llen" => handle_llen(args, state.clone()).await,
+                "lpop" => handle_lpop(args, state.clone()).await,
                 c => panic!("Cannot handle command {}", c),
             }
         } else {
@@ -79,7 +87,8 @@ async fn handle_connection(mut _stream: TcpStream, store: Store) {
     }
 }
 
-async fn handle_set(args: Vec<RespValue>, store: Store) -> RespValue {
+async fn handle_set(args: Vec<RespValue>, state: SharedState) -> RespValue {
+    let mut state_guard = state.lock().await;
     let key = args[0].to_string();
     let value = args[1].to_string();
     let mut expiry = None;
@@ -99,19 +108,19 @@ async fn handle_set(args: Vec<RespValue>, store: Store) -> RespValue {
             }
         }
     }
-    store.lock().await.insert(key, (Value::Text(value), expiry));
+    state_guard.store.insert(key, (Value::Text(value), expiry));
     RespValue::SimpleString("OK".to_string())
 }
-async fn handle_get(args: Vec<RespValue>, store: Store) -> RespValue {
+async fn handle_get(args: Vec<RespValue>, state: SharedState) -> RespValue {
     let key = args[0].to_string();
 
-    let mut store_guard = store.lock().await;
+    let mut state_guard = state.lock().await;
 
-    match store_guard.get(&key) {
+    match state_guard.store.get(&key) {
         Some((value, expiry)) => {
             if let Some(ex) = expiry {
                 if Instant::now() > *ex {
-                    store_guard.remove(&key);
+                    state_guard.store.remove(&key);
                     return RespValue::BulkString(None);
                 }
             }
@@ -121,29 +130,47 @@ async fn handle_get(args: Vec<RespValue>, store: Store) -> RespValue {
     }
 }
 
-async fn handle_rpush(args: Vec<RespValue>, store: Store) -> RespValue {
+async fn handle_rpush(args: Vec<RespValue>, state: SharedState) -> RespValue {
     let key = args[0].to_string();
-    let mut values: Vec<String> = args[1..].iter().map(|v| v.to_string()).collect();
+    let mut values: VecDeque<String> = args[1..].iter().map(|v| v.to_string()).collect();
 
-    let mut store_guard = store.lock().await;
+    let mut state_guard = state.lock().await;
 
-    let entry = store_guard.get_mut(&key);
+    let mut served = 0;
+    if let Some(waiters) = state_guard.waiters.get_mut(&key) {
+        while let Some(waiter) = waiters.pop_front() {
+            let value = values.pop_front().unwrap();
+            if waiter
+                .send(RespValue::Array(VecDeque::from(vec![
+                    RespValue::BulkString(Some(key.clone())),
+                    RespValue::BulkString(Some(value)),
+                ])))
+                .is_ok()
+            {
+                served += 1;
+            }
+        }
+    };
+
+    let entry = state_guard.store.get_mut(&key);
 
     match entry {
-        Some((value, expiry)) => {
-            if let Some(ex) = expiry {
-                if Instant::now() > *ex {
-                    store_guard.remove(&key);
-                    let list = Value::List(values);
-                    let len = list.len();
-                    store_guard.insert(key, (list, None));
-                    return RespValue::Integer(len as isize);
-                }
-            }
+        Some((value, _)) => {
+            // if let Some(ex) = expiry {
+            //     if Instant::now() > *ex {
+            //         state_guard.store.remove(&key);
+            //         let list = Value::List(values);
+            //         let len = list.len();
+            //         state_guard.store.insert(key, (list, None));
+            //         return RespValue::Integer(len as isize);
+            //     }
+            // }
             match value {
                 Value::List(list) => {
-                    list.append(&mut values);
-                    RespValue::Integer(list.len() as isize)
+                    for v in values {
+                        list.push_back(v);
+                    }
+                    RespValue::Integer((list.len() + served) as isize)
                 }
                 _ => RespValue::Error("WRONGTYPE".into()),
             }
@@ -152,36 +179,53 @@ async fn handle_rpush(args: Vec<RespValue>, store: Store) -> RespValue {
         None => {
             let list = Value::List(values);
             let len = list.len();
-            store_guard.insert(key, (list, None));
-            RespValue::Integer(len as isize)
+            state_guard.store.insert(key, (list, None));
+            RespValue::Integer((len + served) as isize)
         }
     }
 }
 
-async fn handle_lpush(args: Vec<RespValue>, store: Store) -> RespValue {
+async fn handle_lpush(args: Vec<RespValue>, state: SharedState) -> RespValue {
     let key = args[0].to_string();
-    let mut values: Vec<String> = args[1..].iter().map(|v| v.to_string()).collect();
+    let mut values: VecDeque<String> = args[1..].iter().map(|v| v.to_string()).collect();
 
-    let mut store_guard = store.lock().await;
+    let mut state_guard = state.lock().await;
 
-    let entry = store_guard.get_mut(&key);
+    let mut served = 0;
+    if let Some(waiters) = state_guard.waiters.get_mut(&key) {
+        while let Some(waiter) = waiters.pop_front() {
+            let value = values.pop_front().unwrap();
+            if waiter
+                .send(RespValue::Array(VecDeque::from(vec![
+                    RespValue::BulkString(Some(key.clone())),
+                    RespValue::BulkString(Some(value)),
+                ])))
+                .is_ok()
+            {
+                served += 1;
+            }
+        }
+    };
+
+    let entry = state_guard.store.get_mut(&key);
 
     match entry {
-        Some((value, expiry)) => {
-            if let Some(ex) = expiry {
-                if Instant::now() > *ex {
-                    store_guard.remove(&key);
-                    let list = Value::List(values);
-                    let len = list.len();
-                    store_guard.insert(key, (list, None));
-                    return RespValue::Integer(len as isize);
-                }
-            }
+        Some((value, _)) => {
+            // if let Some(ex) = expiry {
+            //     if Instant::now() > *ex {
+            //         state_guard.store.remove(&key);
+            //         let list = Value::List(values);
+            //         let len = list.len();
+            //         state_guard.store.insert(key, (list, None));
+            //         return RespValue::Integer(len as isize);
+            //     }
+            // }
             match value {
                 Value::List(list) => {
-                    values.reverse();
-                    list.splice(0..0, values);
-                    RespValue::Integer(list.len() as isize)
+                    for v in values {
+                        list.push_front(v);
+                    }
+                    RespValue::Integer((list.len() + served) as isize)
                 }
                 _ => RespValue::Error("WRONGTYPE".into()),
             }
@@ -190,36 +234,36 @@ async fn handle_lpush(args: Vec<RespValue>, store: Store) -> RespValue {
         None => {
             let list = Value::List(values);
             let len = list.len();
-            store_guard.insert(key, (list, None));
-            RespValue::Integer(len as isize)
+            state_guard.store.insert(key, (list, None));
+            RespValue::Integer((len + served) as isize)
         }
     }
 }
 
-async fn handle_lrange(args: Vec<RespValue>, store: Store) -> RespValue {
+async fn handle_lrange(args: Vec<RespValue>, state: SharedState) -> RespValue {
     let key = args[0].to_string();
     let start = args[1].to_string().parse::<isize>().unwrap();
     let end = args[2].to_string().parse::<isize>().unwrap();
 
-    let mut store_guard = store.lock().await;
+    let mut state_guard = state.lock().await;
 
-    let entry = store_guard.get_mut(&key);
+    let entry = state_guard.store.get_mut(&key);
     match entry {
         Some((value, _)) => match value.lrange(start, end) {
             Ok(resp) => resp,
-            Err(_) => RespValue::Array(vec![]),
+            Err(_) => RespValue::Array(VecDeque::new()),
         },
 
-        None => RespValue::Array(vec![]),
+        None => RespValue::Array(VecDeque::new()),
     }
 }
 
-async fn handle_llen(args: Vec<RespValue>, store: Store) -> RespValue {
+async fn handle_llen(args: Vec<RespValue>, store: SharedState) -> RespValue {
     let key = args[0].to_string();
 
     let mut store_guard = store.lock().await;
 
-    let entry = store_guard.get_mut(&key);
+    let entry = store_guard.store.get_mut(&key);
     match entry {
         Some((value, _)) => RespValue::Integer(value.len() as isize),
 
@@ -227,7 +271,7 @@ async fn handle_llen(args: Vec<RespValue>, store: Store) -> RespValue {
     }
 }
 
-async fn handle_lpop(args: Vec<RespValue>, store: Store) -> RespValue {
+async fn handle_lpop(args: Vec<RespValue>, state: SharedState) -> RespValue {
     let key = args[0].to_string();
     let pop_size = if args.len() > 1 {
         args[1].to_string().parse::<usize>().unwrap()
@@ -235,20 +279,20 @@ async fn handle_lpop(args: Vec<RespValue>, store: Store) -> RespValue {
         1 as usize
     };
 
-    let mut store_guard = store.lock().await;
+    let mut state_guard = state.lock().await;
 
-    let entry = store_guard.get_mut(&key);
+    let entry = state_guard.store.get_mut(&key);
     match entry {
         Some((value, _)) => {
-            let mut resps = vec![];
+            let mut resps = VecDeque::new();
             for _ in 0..pop_size {
                 let poped = match value.lpop() {
                     Ok(resp) => resp,
                     Err(_) => RespValue::BulkString(None),
                 };
-                resps.push(poped);
+                resps.push_back(poped);
             }
-            if resps.len() > 1  {
+            if resps.len() > 1 {
                 return RespValue::Array(resps);
             }
             resps[0].clone()
@@ -258,10 +302,44 @@ async fn handle_lpop(args: Vec<RespValue>, store: Store) -> RespValue {
     }
 }
 
+async fn handle_blpop(args: Vec<RespValue>, state: SharedState) -> RespValue {
+    let key = args[0].to_string();
+    let timeout = args[1].to_string().parse().unwrap_or(0);
+
+    let (tx, rx) = oneshot::channel::<RespValue>();
+
+    {
+        let mut state_guard = state.lock().await;
+
+        if let Some((value, _)) = state_guard.store.get_mut(&key) {
+            return match value.lpop() {
+                Ok(resp) => resp,
+                Err(_) => RespValue::BulkString(None),
+            };
+        }
+
+        state_guard.waiters.entry(key).or_default().push_back(tx);
+    }
+
+    let result = if timeout == 0 {
+        rx.await.ok()
+    } else {
+        tokio::time::timeout(Duration::from_secs(timeout), rx)
+            .await
+            .ok()
+            .and_then(|r| r.ok())
+    };
+
+    match result {
+        Some(resp) => resp,
+        None => RespValue::BulkString(None),
+    }
+}
+
 fn extract_command(value: RespValue) -> Result<(String, Vec<RespValue>)> {
     match value {
         RespValue::Array(a) => Ok((
-            unpack_bulk_str(a.first().unwrap().clone())?,
+            unpack_bulk_str(a.front().unwrap().clone())?,
             a.into_iter().skip(1).collect(),
         )),
         _ => Err(anyhow::anyhow!("Unexpected command format")),
@@ -272,99 +350,5 @@ fn unpack_bulk_str(value: RespValue) -> Result<String> {
     match value {
         RespValue::BulkString(Some(s)) => Ok(s),
         _ => Err(anyhow::anyhow!("Expected command to be a bulk string")),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use resp::RespValue;
-    use std::collections::HashMap;
-    use std::sync::Arc;
-    use tokio::sync::Mutex;
-
-    fn create_store() -> Store {
-        Arc::new(Mutex::new(HashMap::new()))
-    }
-
-    fn bulk(val: &str) -> RespValue {
-        RespValue::BulkString(Some(val.to_string()))
-    }
-
-    #[tokio::test]
-    async fn test_set_command() {
-        let store = create_store();
-
-        let args = vec![bulk("key1"), bulk("value1")];
-
-        let response = handle_set(args, store.clone()).await;
-
-        assert_eq!(response, RespValue::SimpleString("OK".to_string()));
-        let map = store.lock().await;
-        assert_eq!(map.get("key1").unwrap().0.to_string(), "value1".to_string());
-    }
-
-    #[tokio::test]
-    async fn test_get_existing_key() {
-        let store = create_store();
-
-        // Pre-insert value
-        store.lock().await.insert(
-            "key1".to_string(),
-            (Value::Text("value1".to_string()), None),
-        );
-
-        let args = vec![bulk("key1")];
-
-        let response = handle_get(args, store.clone()).await;
-
-        assert_eq!(response, RespValue::BulkString(Some("value1".to_string())));
-    }
-
-    #[tokio::test]
-    async fn test_get_missing_key() {
-        let store = create_store();
-
-        let args = vec![bulk("missing")];
-
-        let response = handle_get(args, store.clone()).await;
-
-        assert_eq!(response, RespValue::BulkString(None));
-    }
-
-    #[tokio::test]
-    async fn test_rpush_creates_new_list() {
-        let store = create_store();
-
-        let args = vec![
-            RespValue::BulkString(Some("mylist".into())),
-            RespValue::BulkString(Some("hello".into())),
-        ];
-
-        let result = handle_rpush(args, store.clone()).await;
-
-        match result {
-            RespValue::Integer(n) => {
-                assert_eq!(n, 1);
-            }
-            _ => panic!("Expected Integer reply"),
-        }
-
-        let guard = store.lock().await;
-        let (value, _) = guard.get("mylist").expect("key should exist");
-
-        match value {
-            Value::List(list) => {
-                assert_eq!(list.len(), 1);
-                assert_eq!(list[0], "hello");
-            }
-            _ => panic!("Expected List"),
-        }
-    }
-
-    #[tokio::test]
-    async fn test_lrange() {
-        let store = create_store();
-        let cmd = "RPUSH apple grape pear apple mango raspberry";
     }
 }

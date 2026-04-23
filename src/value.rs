@@ -1,5 +1,6 @@
 use std::{
     cmp::{max, min},
+    collections::VecDeque,
     time::Instant,
 };
 
@@ -9,7 +10,7 @@ pub type ValueWithExpiry = (Value, Option<Instant>);
 
 pub enum Value {
     Text(String),
-    List(Vec<String>),
+    List(VecDeque<String>),
 }
 
 impl Value {
@@ -48,15 +49,13 @@ impl Value {
                 end = min(end, len - 1);
 
                 if start > end {
-                    return Ok(RespValue::Array(vec![]));
+                    return Ok(RespValue::Array(VecDeque::new()));
                 }
 
-                let start_usize = start as usize;
-                let end_usize = end as usize;
-
                 Ok(RespValue::Array(
-                    v[start_usize..=end_usize]
-                        .iter()
+                    v.iter()
+                        .skip(start as usize)
+                        .take((end - start + 1) as usize)
                         .map(|v| RespValue::BulkString(Some(v.clone())))
                         .collect(),
                 ))
@@ -67,9 +66,8 @@ impl Value {
 
     pub fn lpop(&mut self) -> Result<RespValue, String> {
         match self {
-            Self::List(arr) => Ok(RespValue::BulkString(Some(arr.remove(0)))),
+            Self::List(arr) => Ok(RespValue::BulkString(Some(arr.pop_front().unwrap()))),
             _ => Err("WRONGTYPE".into()),
-            
         }
     }
     // pub fn rpush(&mut self, v: String) -> Result<usize, String> {
