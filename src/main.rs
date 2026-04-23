@@ -76,6 +76,7 @@ async fn handle_connection(mut _stream: TcpStream, state: SharedState) {
                 "llen" => handle_llen(args, state.clone()).await,
                 "lpop" => handle_lpop(args, state.clone()).await,
                 "blpop" => handle_blpop(args, state.clone()).await,
+                "type" => handle_type(args, state.clone()).await,
                 c => panic!("Cannot handle command {}", c),
             }
         } else {
@@ -345,6 +346,15 @@ async fn handle_blpop(args: Vec<RespValue>, state: SharedState) -> RespValue {
     match result {
         Some(resp) => resp,
         None => RespValue::Array(None),
+    }
+}
+async fn handle_type(args: Vec<RespValue>, state: SharedState) -> RespValue {
+    let key = args[0].to_string();
+    let mut state_guard = state.lock().await;
+
+    match state_guard.store.get(&key) {
+        Some(value) => value.0.get_resp_type(),
+        None => RespValue::SimpleString("none".to_string()),
     }
 }
 

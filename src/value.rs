@@ -14,9 +14,13 @@ pub enum Value {
 }
 
 impl Value {
-    // pub fn new_list() -> Self {
-    //     Value::List(Vec::new())
-    // }
+// string, list, set, zset, hash, stream, vectorset and none
+    pub fn get_resp_type(&self) -> RespValue {
+        match self {
+            Self::Text(_) => RespValue::SimpleString("string".to_string()),
+            Self::List(_) => RespValue::SimpleString("string".to_string()),
+        }
+    }
     pub fn to_string(&self) -> String {
         match self {
             Self::Text(s) => s.clone(),
