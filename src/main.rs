@@ -311,7 +311,7 @@ async fn handle_lpop(args: Vec<RespValue>, state: SharedState) -> RespValue {
 
 async fn handle_blpop(args: Vec<RespValue>, state: SharedState) -> RespValue {
     let key = args[0].to_string();
-    let timeout = args[1].to_string().parse().unwrap_or(0);
+    let timeout = args[1].to_string().parse::<f64>().unwrap_or(0.0);
 
     let (tx, rx) = oneshot::channel::<RespValue>();
 
@@ -328,10 +328,10 @@ async fn handle_blpop(args: Vec<RespValue>, state: SharedState) -> RespValue {
         state_guard.waiters.entry(key).or_default().push_back(tx);
     }
 
-    let result = if timeout == 0 {
+    let result = if timeout == 0.0 {
         rx.await.ok()
     } else {
-        tokio::time::timeout(Duration::from_secs(timeout), rx)
+        tokio::time::timeout(Duration::from_millis((timeout * 1000.0) as u64), rx)
             .await
             .ok()
             .and_then(|r| r.ok())
