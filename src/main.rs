@@ -339,7 +339,7 @@ async fn handle_blpop(args: Vec<RespValue>, state: SharedState) -> RespValue {
 
     match result {
         Some(resp) => resp,
-        None => RespValue::BulkString(None),
+        None => RespValue::Array(None),
     }
 }
 
