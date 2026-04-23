@@ -11,7 +11,7 @@ use tokio::{
 pub enum RespValue {
     SimpleString(String),
     BulkString(Option<String>),
-    Array(VecDeque<RespValue>),
+    Array(Option<VecDeque<RespValue>>),
     Integer(isize),
     Error(String),
 }
@@ -24,7 +24,8 @@ impl RespValue {
             RespValue::BulkString(None) => format!("$-1\r\n"),
             RespValue::Integer(num) => format!(":{}\r\n", num),
             RespValue::Error(s) => format!("-{}\r\n", s),
-            RespValue::Array(arr) => format!("*{}\r\n{}", arr.len(), arr.iter().map(|a| a.serialize()).collect::<Vec<_>>().join("")),
+            RespValue::Array(Some(arr)) => format!("*{}\r\n{}", arr.len(), arr.iter().map(|a| a.serialize()).collect::<Vec<_>>().join("")),
+            RespValue::Array(None) => format!("*-1\r\n"),
             // _ => panic!("Value serialize failed"),
         }
     }
@@ -43,12 +44,13 @@ impl RespValue {
             RespValue::SimpleString(s) => s.clone(),
             RespValue::BulkString(Some(s)) => s.clone(),
             RespValue::Integer(num) => num.to_string(),
-            RespValue::Array(arr) => arr
+            RespValue::Array(Some(arr)) => arr
                 .iter()
                 .map(|a| a.to_string())
                 .collect::<Vec<_>>()
                 .join("\n"),
             RespValue::Error(s) => s.clone(),
+            RespValue::Array(None) => "".to_string(),
             _ => panic!("to_string not implemented"),
         }
     }
@@ -146,7 +148,7 @@ fn parse_array_message(buffer: BytesMut) -> Result<(RespValue, usize)> {
         arr.push_back(value);
         next_pointer += len
     }
-    Ok((RespValue::Array(arr), next_pointer))
+    Ok((RespValue::Array(Some(arr)), next_pointer))
 }
 
 fn read_until_crlf(buffer: &[u8]) -> Option<(&[u8], usize)> {

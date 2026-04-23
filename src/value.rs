@@ -32,11 +32,11 @@ impl Value {
     pub fn to_resp(&self) -> RespValue {
         match self {
             Self::Text(s) => RespValue::BulkString(Some(s.clone())),
-            Self::List(v) => RespValue::Array(
+            Self::List(v) => RespValue::Array(Some(
                 v.iter()
                     .map(|v| RespValue::BulkString(Some(v.clone())))
                     .collect(),
-            ),
+            )),
         }
     }
     pub fn lrange(&mut self, start: isize, end: isize) -> Result<RespValue, String> {
@@ -49,16 +49,16 @@ impl Value {
                 end = min(end, len - 1);
 
                 if start > end {
-                    return Ok(RespValue::Array(VecDeque::new()));
+                    return Ok(RespValue::Array(Some(VecDeque::new())));
                 }
 
-                Ok(RespValue::Array(
+                Ok(RespValue::Array(Some(
                     v.iter()
                         .skip(start as usize)
                         .take((end - start + 1) as usize)
                         .map(|v| RespValue::BulkString(Some(v.clone())))
                         .collect(),
-                ))
+                )))
             }
             _ => Err("WRONGTYPE".into()),
         }

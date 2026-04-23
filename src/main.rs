@@ -142,10 +142,10 @@ async fn handle_rpush(args: Vec<RespValue>, state: SharedState) -> RespValue {
         while let Some(waiter) = waiters.pop_front() {
             let value = values.pop_front().unwrap();
             if waiter
-                .send(RespValue::Array(VecDeque::from(vec![
+                .send(RespValue::Array(Some(VecDeque::from(vec![
                     RespValue::BulkString(Some(key.clone())),
                     RespValue::BulkString(Some(value)),
-                ])))
+                ]))))
                 .is_ok()
             {
                 served += 1;
@@ -200,10 +200,10 @@ async fn handle_lpush(args: Vec<RespValue>, state: SharedState) -> RespValue {
         while let Some(waiter) = waiters.pop_front() {
             let value = values.pop_front().unwrap();
             if waiter
-                .send(RespValue::Array(VecDeque::from(vec![
+                .send(RespValue::Array(Some(VecDeque::from(vec![
                     RespValue::BulkString(Some(key.clone())),
                     RespValue::BulkString(Some(value)),
-                ])))
+                ]))))
                 .is_ok()
             {
                 served += 1;
@@ -258,10 +258,10 @@ async fn handle_lrange(args: Vec<RespValue>, state: SharedState) -> RespValue {
     match entry {
         Some((value, _)) => match value.lrange(start, end) {
             Ok(resp) => resp,
-            Err(_) => RespValue::Array(VecDeque::new()),
+            Err(_) => RespValue::Array(Some(VecDeque::new())),
         },
 
-        None => RespValue::Array(VecDeque::new()),
+        None => RespValue::Array(Some(VecDeque::new())),
     }
 }
 
@@ -300,7 +300,7 @@ async fn handle_lpop(args: Vec<RespValue>, state: SharedState) -> RespValue {
                 resps.push_back(poped);
             }
             if resps.len() > 1 {
-                return RespValue::Array(resps);
+                return RespValue::Array(Some(resps));
             }
             resps[0].clone()
         }
@@ -345,7 +345,7 @@ async fn handle_blpop(args: Vec<RespValue>, state: SharedState) -> RespValue {
 
 fn extract_command(value: RespValue) -> Result<(String, Vec<RespValue>)> {
     match value {
-        RespValue::Array(a) => Ok((
+        RespValue::Array(Some(a)) => Ok((
             unpack_bulk_str(a.front().unwrap().clone())?,
             a.into_iter().skip(1).collect(),
         )),
