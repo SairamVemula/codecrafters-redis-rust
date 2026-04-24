@@ -439,30 +439,40 @@ async fn handle_xread(args: Vec<RespValue>, state: SharedState) -> RespValue {
     }
 
     let method = args[0].to_string();
-    let key = args[1].to_string();
-    let start = args[2].to_string();
+    let keys = args[1..].to_vec();
 
     let state_guard = state.lock().await;
 
-    let result = match state_guard.store.get(&key) {
-        Some((v, _)) => {
-            if let Value::Stream(s) = v {
-                s.xread(&start)
-            } else {
-                Ok(RespValue::BulkString(None))
-            }
-        }
-        None => Ok(RespValue::BulkString(None)),
-    };
+    match method.to_lowercase().as_str() {
+        "streams" => {
+            let mut i = 0;
+            let mut streams = vec![];
+            while i < args.len() / 2 {
+                let key = args[i].to_string();
+                let start = args[(i / 2) + 1].to_string();
 
-    match result {
-        Ok(r) => RespValue::Array(Some(VecDeque::from(vec![
-            (RespValue::Array(Some(VecDeque::from(vec![
-                RespValue::BulkString(Some(key)),
-                r,
-            ])))),
-        ]))),
-        Err(e) => RespValue::Error(e.to_string()),
+                let result = match state_guard.store.get(&key) {
+                    Some((v, _)) => {
+                        if let Value::Stream(s) = v {
+                            s.xread(&start)
+                        } else {
+                            Ok(RespValue::BulkString(None))
+                        }
+                    }
+                    None => Ok(RespValue::BulkString(None)),
+                };
+
+                match result {
+                    Ok(r) => streams.push(RespValue::Array(Some(VecDeque::from(vec![
+                        RespValue::BulkString(Some(key)),
+                        r,
+                    ])))),
+                    Err(e) => streams.push(RespValue::Error(e.to_string())),
+                };
+            }
+            RespValue::Array(Some(VecDeque::from(streams)))
+        }
+        _ => RespValue::Error("ERR unknown command or unsupported XREAD option".into()),
     }
 }
 
