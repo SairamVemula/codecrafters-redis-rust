@@ -79,6 +79,7 @@ async fn handle_connection(mut _stream: TcpStream, state: SharedState) {
                 "type" => handle_type(args, state.clone()).await,
                 "xadd" => handle_xadd(args, state.clone()).await,
                 "xrange" => handle_xrange(args, state.clone()).await,
+                "xread" => handle_xread(args, state.clone()).await,
                 c => panic!("Cannot handle command {}", c),
             }
         } else {
@@ -383,15 +384,15 @@ async fn handle_xadd(args: Vec<RespValue>, state: SharedState) -> RespValue {
     let result = if let Some((value, _)) = state_guard.store.get_mut(&key) {
         match value {
             Value::Stream(stream) => stream.xadd(id, entries),
-            _ => Err(anyhow::anyhow!("WRONGTYPE Operation against a key holding the wrong kind of value")),
+            _ => Err(anyhow::anyhow!(
+                "WRONGTYPE Operation against a key holding the wrong kind of value"
+            )),
         }
     } else {
         let mut stream = Stream::new();
         match stream.xadd(id, entries) {
             Ok(entry_id) => {
-                state_guard
-                    .store
-                    .insert(key, (Value::Stream(stream), None));
+                state_guard.store.insert(key, (Value::Stream(stream), None));
                 Ok(entry_id)
             }
             Err(e) => Err(e),
@@ -405,7 +406,7 @@ async fn handle_xadd(args: Vec<RespValue>, state: SharedState) -> RespValue {
 }
 
 async fn handle_xrange(args: Vec<RespValue>, state: SharedState) -> RespValue {
-    if args.len() < 3  {
+    if args.len() < 3 {
         return RespValue::Error("ERR wrong number of arguments for XRANGE".into());
     }
 
@@ -416,16 +417,49 @@ async fn handle_xrange(args: Vec<RespValue>, state: SharedState) -> RespValue {
     let state_guard = state.lock().await;
 
     let result = match state_guard.store.get(&key) {
-        Some((v,_)) => if let Value::Stream(s) = v {
-            s.xrange(&start, &end)
-        } else {
-            Ok(RespValue::BulkString(None))
-        },
-        None => Ok(RespValue::BulkString(None))
+        Some((v, _)) => {
+            if let Value::Stream(s) = v {
+                s.xrange(&start, &end)
+            } else {
+                Ok(RespValue::BulkString(None))
+            }
+        }
+        None => Ok(RespValue::BulkString(None)),
     };
 
     match result {
         Ok(r) => r,
+        Err(e) => RespValue::Error(e.to_string()),
+    }
+}
+
+async fn handle_xread(args: Vec<RespValue>, state: SharedState) -> RespValue {
+    if args.len() < 3 {
+        return RespValue::Error("ERR wrong number of arguments for XREAD".into());
+    }
+
+    let method = args[0].to_string();
+    let key = args[1].to_string();
+    let start = args[2].to_string();
+
+    let state_guard = state.lock().await;
+
+    let result = match state_guard.store.get(&key) {
+        Some((v, _)) => {
+            if let Value::Stream(s) = v {
+                s.xread(&start)
+            } else {
+                Ok(RespValue::BulkString(None))
+            }
+        }
+        None => Ok(RespValue::BulkString(None)),
+    };
+
+    match result {
+        Ok(r) => RespValue::Array(Some(VecDeque::from(vec![
+            RespValue::BulkString(Some(key)),
+            r,
+        ]))),
         Err(e) => RespValue::Error(e.to_string()),
     }
 }

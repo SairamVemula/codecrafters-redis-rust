@@ -2,6 +2,7 @@ use std::{
     cmp::{max, min},
     collections::{BTreeMap, VecDeque},
     default,
+    ops::Bound::{Excluded, Unbounded},
     time::{Instant, SystemTime, UNIX_EPOCH},
     u128,
 };
@@ -187,6 +188,37 @@ impl Stream {
         let entries: Vec<RespValue> = self
             .entries
             .range(start_id..=end_id)
+            .map(|(id, values)| {
+                RespValue::Array(Some(VecDeque::from(vec![
+                    RespValue::BulkString(Some(id.to_string())),
+                    RespValue::Array(Some(VecDeque::from(
+                        values
+                            .iter()
+                            .flat_map(|(a, b)| {
+                                vec![
+                                    RespValue::BulkString(Some(a.to_string())),
+                                    RespValue::BulkString(Some(b.to_string())),
+                                ]
+                            })
+                            .collect::<Vec<RespValue>>(),
+                    ))),
+                ])))
+            })
+            .collect();
+
+        Ok(RespValue::Array(Some(VecDeque::from(entries))))
+    }
+
+    pub fn xread(&self, start: &String) -> Result<RespValue> {
+        let start_id = if start == "-" {
+            StreamId { ms: 0, seq: 0 }
+        } else {
+            StreamId::parse_with_optional_seq(start, 0)?
+        };
+
+        let entries: Vec<RespValue> = self
+            .entries
+            .range((Excluded(start_id), Unbounded))
             .map(|(id, values)| {
                 RespValue::Array(Some(VecDeque::from(vec![
                     RespValue::BulkString(Some(id.to_string())),
