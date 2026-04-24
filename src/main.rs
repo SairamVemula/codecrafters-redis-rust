@@ -351,7 +351,7 @@ async fn handle_blpop(args: Vec<RespValue>, state: SharedState) -> RespValue {
 }
 async fn handle_type(args: Vec<RespValue>, state: SharedState) -> RespValue {
     let key = args[0].to_string();
-    let mut state_guard = state.lock().await;
+    let state_guard = state.lock().await;
 
     match state_guard.store.get(&key) {
         Some(value) => value.0.get_resp_type(),

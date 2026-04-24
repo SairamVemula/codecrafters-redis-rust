@@ -42,7 +42,9 @@ impl StreamId {
             .map_err(|_| anyhow::anyhow!("ERR Invalid stream ID"))?;
 
         if ms == 0 && seq == 0 {
-            return Err(anyhow::anyhow!("ERR The ID specified in XADD must be greater than 0-0"));
+            return Err(anyhow::anyhow!(
+                "ERR The ID specified in XADD must be greater than 0-0"
+            ));
         }
 
         Ok(StreamId { ms, seq })
@@ -72,11 +74,12 @@ fn generate_id(last_id: Option<&StreamId>) -> StreamId {
     }
 }
 
-
 fn validate_steam_id(new_id: &StreamId, last_id: Option<&StreamId>) -> Result<()> {
     if let Some(last) = last_id {
         if new_id <= last {
-            return Err(anyhow::anyhow!("ERR The ID specified in XADD is equal or smaller than the target stream top item"));
+            return Err(anyhow::anyhow!(
+                "ERR The ID specified in XADD is equal or smaller than the target stream top item"
+            ));
         }
     }
     Ok(())
@@ -90,11 +93,43 @@ impl Stream {
 
     pub fn xadd(&mut self, id: String, entries: Vec<(String, String)>) -> Result<StreamId> {
         let last = self.entries.keys().last().cloned();
-        let key = if id == "*" { generate_id(last.as_ref()) } else { 
+
+        let key = if id == "*" {
+            generate_id(last.as_ref())
+        } else if id.ends_with("-*") {
+            let parts: Vec<&str> = id.split('-').collect();
+
+            if parts.len() != 2 {
+                return Err(anyhow::anyhow!("ERR Invalid stream ID format"));
+            }
+
+            let ms = parts[0]
+                .parse::<u128>()
+                .map_err(|_| anyhow::anyhow!("ERR Invalid stream ID"))?;
+
+            let last = self
+                .entries
+                .range(StreamId { ms, seq: 0 }..=StreamId { ms, seq: u64::MAX })
+                .last()
+                .map(|(id, _)| id.seq);
+
+            let seq = match last {
+                Some(n) => n + 1,
+                None => {
+                    if ms == 0 {
+                        1
+                    } else {
+                        0
+                    }
+                }
+            };
+
+            StreamId { ms, seq }
+        } else {
             let parsed = StreamId::parse(&id)?;
             validate_steam_id(&parsed, last.as_ref())?;
             parsed
-         };
+        };
 
         self.entries.insert(key.clone(), entries);
         Ok(key)
