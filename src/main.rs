@@ -9,7 +9,7 @@ use anyhow::Result;
 use resp::RespValue;
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{mpsc, Mutex, MutexGuard, oneshot},
+    sync::{Mutex, MutexGuard, mpsc, oneshot},
 };
 
 use crate::value::{Stream, StreamId, Value, ValueWithExpiry};
@@ -508,13 +508,37 @@ async fn handle_xread_streams(
     {
         let guard = state.lock().await;
 
+        for i in 0..parsed.len() {
+            let (key, start) = &parsed[i];
+            let stream_id = if start == "$" {
+                if let Some((v, _)) = guard.store.get(key) {
+                    if let Value::Stream(s) = v {
+                        if let Some((last_id, _)) = s.entries.last_key_value() {
+                            last_id.to_string()
+                        } else {
+                            "0-0".to_string()
+                        }
+                    } else {
+                        "0-0".to_string()
+                    }
+                } else {
+                    "0-0".to_string()
+                }
+            } else {
+                start.clone()
+            };
+            parsed[i].1 = stream_id;
+        }
+
         let mut streams = VecDeque::new();
 
         for (key, start) in &parsed {
             if let Some((v, _)) = guard.store.get(key) {
                 if let Value::Stream(s) = v {
                     if let Ok(resp) = s.xread(start) {
-                        if !matches!(resp, RespValue::Array(None)) && !matches!(resp, RespValue::BulkString(None)) {
+                        if !matches!(resp, RespValue::Array(None))
+                            && !matches!(resp, RespValue::BulkString(None))
+                        {
                             let mut arr = VecDeque::new();
                             arr.push_back(RespValue::BulkString(Some(key.clone())));
                             arr.push_back(resp);
@@ -553,7 +577,8 @@ async fn handle_xread_streams(
     let result = if timeout_ms == 0 {
         rx.recv().await
     } else {
-        match tokio::time::timeout(tokio::time::Duration::from_millis(timeout_ms), rx.recv()).await {
+        match tokio::time::timeout(tokio::time::Duration::from_millis(timeout_ms), rx.recv()).await
+        {
             Ok(ret) => ret,
             Err(_) => None,
         }
