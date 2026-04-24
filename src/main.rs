@@ -391,7 +391,7 @@ async fn handle_xadd(args: Vec<RespValue>, state: SharedState) -> RespValue {
             _ => {
                 return RespValue::Error(
                     "WRONGTYPE Operation against a key holding the wrong kind of value".into(),
-                )
+                );
             }
         },
         None => {
@@ -512,7 +512,6 @@ async fn handle_xread_streams(
             if let Some((v, _)) = guard.store.get(key) {
                 if let Value::Stream(s) = v {
                     if let Ok(resp) = s.xread(start) {
-                        // Check if response actually has entries
                         if resp != RespValue::BulkString(None) {
                             let mut arr = VecDeque::new();
                             arr.push_back(RespValue::BulkString(Some(key.clone())));
@@ -533,6 +532,7 @@ async fn handle_xread_streams(
         return RespValue::BulkString(None);
     }
 
+    let deadline = Instant::now() + Duration::from_millis(ms.unwrap());
     let mut receivers = Vec::new();
 
     {
@@ -551,15 +551,21 @@ async fn handle_xread_streams(
         }
     } // lock dropped
 
-    let timeout = Duration::from_millis(ms.unwrap());
-
     let mut streams = VecDeque::new();
 
     for (key, rx) in receivers {
-        let result = tokio::time::timeout(timeout, rx)
-            .await
-            .ok()
-            .and_then(|r| r.ok());
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .unwrap_or_else(|| Duration::from_millis(0));
+
+        let result = if remaining.is_zero() {
+            None
+        } else {
+            tokio::time::timeout(remaining, rx)
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+        };
 
         if let Some(resp) = result {
             let mut arr = VecDeque::new();
