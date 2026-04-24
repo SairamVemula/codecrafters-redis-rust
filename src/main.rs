@@ -446,9 +446,11 @@ async fn handle_xread(args: Vec<RespValue>, state: SharedState) -> RespValue {
     match method.to_lowercase().as_str() {
         "streams" => {
             let mut streams = vec![];
-            for i in 0..args.len() / 2 {
-                let key = args[i].to_string();
-                let start = args[(i / 2) + 1].to_string();
+            let len = keys.len() / 2;
+            for i in 0..len {
+                let key = keys[i].to_string();
+                let start = keys[len + i].to_string();
+                println!("{} {}", key, start);
                 let result = match state_guard.store.get(&key) {
                     Some((v, _)) => {
                         if let Value::Stream(s) = v {
