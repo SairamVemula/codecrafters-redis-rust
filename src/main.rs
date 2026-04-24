@@ -9,7 +9,7 @@ use anyhow::Result;
 use resp::RespValue;
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{Mutex, MutexGuard, oneshot},
+    sync::{mpsc, Mutex, MutexGuard, oneshot},
 };
 
 use crate::value::{Stream, StreamId, Value, ValueWithExpiry};
@@ -18,10 +18,12 @@ mod resp;
 mod value;
 
 type Waiter = oneshot::Sender<RespValue>;
+type StreamWaiter = mpsc::Sender<(String, RespValue)>;
+
 struct AppState {
     store: HashMap<String, ValueWithExpiry>,
     waiters: HashMap<String, VecDeque<Waiter>>,
-    stream_waiters: HashMap<String, Vec<(StreamId, Waiter)>>,
+    stream_waiters: HashMap<String, Vec<(StreamId, StreamWaiter)>>,
 }
 type SharedState = Arc<Mutex<AppState>>;
 
@@ -437,7 +439,7 @@ async fn handle_xadd(args: Vec<RespValue>, state: SharedState) -> RespValue {
 
     // Wake clients
     for (tx, resp) in responses {
-        let _ = tx.send(resp);
+        let _ = tx.try_send((key.clone(), resp));
     }
 
     RespValue::BulkString(Some(entry_id.to_string()))
@@ -483,7 +485,7 @@ async fn handle_xread(args: Vec<RespValue>, state: SharedState) -> RespValue {
         "streams" => handle_xread_streams(args[1..].to_vec(), state, None).await,
         "block" => {
             let ms = args[1].to_string().parse::<u64>().unwrap();
-            handle_xread_streams(args[2..].to_vec(), state, Some(ms)).await
+            handle_xread_streams(args[3..].to_vec(), state, Some(ms)).await
         }
         _ => RespValue::Error("ERR unknown command or unsupported XREAD option".into()),
     }
@@ -512,7 +514,7 @@ async fn handle_xread_streams(
             if let Some((v, _)) = guard.store.get(key) {
                 if let Value::Stream(s) = v {
                     if let Ok(resp) = s.xread(start) {
-                        if resp != RespValue::BulkString(None) {
+                        if !matches!(resp, RespValue::Array(None)) && !matches!(resp, RespValue::BulkString(None)) {
                             let mut arr = VecDeque::new();
                             arr.push_back(RespValue::BulkString(Some(key.clone())));
                             arr.push_back(resp);
@@ -532,53 +534,41 @@ async fn handle_xread_streams(
         return RespValue::BulkString(None);
     }
 
-    let deadline = Instant::now() + Duration::from_millis(ms.unwrap());
-    let mut receivers = Vec::new();
+    let (tx, mut rx) = mpsc::channel(parsed.len());
 
     {
         let mut guard = state.lock().await;
 
         for (key, start) in &parsed {
-            let (tx, rx) = oneshot::channel();
             let stream_id = StreamId::parse_with_optional_seq(start, 0).unwrap();
             guard
                 .stream_waiters
                 .entry(key.clone())
                 .or_default()
-                .push((stream_id, tx));
-
-            receivers.push((key.clone(), rx));
+                .push((stream_id, tx.clone()));
         }
     } // lock dropped
 
-    let mut streams = VecDeque::new();
-
-    for (key, rx) in receivers {
-        let remaining = deadline
-            .checked_duration_since(Instant::now())
-            .unwrap_or_else(|| Duration::from_millis(0));
-
-        let result = if remaining.is_zero() {
-            None
-        } else {
-            tokio::time::timeout(remaining, rx)
-                .await
-                .ok()
-                .and_then(|r| r.ok())
-        };
-
-        if let Some(resp) = result {
-            let mut arr = VecDeque::new();
-            arr.push_back(RespValue::BulkString(Some(key)));
-            arr.push_back(resp);
-            streams.push_back(RespValue::Array(Some(arr)));
-        }
-    }
-
-    if streams.is_empty() {
-        RespValue::BulkString(None)
+    let timeout_ms = ms.unwrap();
+    let result = if timeout_ms == 0 {
+        rx.recv().await
     } else {
+        match tokio::time::timeout(tokio::time::Duration::from_millis(timeout_ms), rx.recv()).await {
+            Ok(ret) => ret,
+            Err(_) => None,
+        }
+    };
+
+    if let Some((woken_key, resp)) = result {
+        let mut arr = VecDeque::new();
+        arr.push_back(RespValue::BulkString(Some(woken_key)));
+        arr.push_back(resp);
+
+        let mut streams = VecDeque::new();
+        streams.push_back(RespValue::Array(Some(arr)));
         RespValue::Array(Some(streams))
+    } else {
+        RespValue::BulkString(None)
     }
 }
 fn extract_command(value: RespValue) -> Result<(String, Vec<RespValue>)> {

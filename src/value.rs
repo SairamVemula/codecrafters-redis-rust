@@ -20,7 +20,7 @@ pub enum Value {
 }
 #[derive(Debug, Clone)]
 pub struct Stream {
-    entries: BTreeMap<StreamId, Vec<(String, String)>>,
+    pub entries: BTreeMap<StreamId, Vec<(String, String)>>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct StreamId {
@@ -55,14 +55,15 @@ impl StreamId {
 
     pub fn parse_with_optional_seq(id: &str, default_seq: u64) -> Result<Self> {
         let parts: Vec<&str> = id.split('-').collect();
+        print!("id = {} parts = {:?}", id, parts);
         let ms = parts[0]
             .parse::<u128>()
-            .map_err(|_| anyhow::anyhow!("ERR Invalid stream ID"))?;
+            .map_err(|_| anyhow::anyhow!("ERR Invalid stream ID ms"))?;
 
         let seq = match parts.get(1) {
             Some(s) => s
                 .parse::<u64>()
-                .map_err(|_| anyhow::anyhow!("ERR Invalid stream ID"))?,
+                .map_err(|_| anyhow::anyhow!("ERR Invalid stream ID seq"))?,
             None => {
                 if ms == 0 && default_seq == 0 {
                     1
@@ -96,7 +97,7 @@ fn generate_id(last_id: Option<&StreamId>) -> StreamId {
             seq: last.seq + 1,
         },
         Some(last) if last.ms > now => StreamId {
-            ms: now,
+            ms: last.ms,
             seq: last.seq + 1,
         },
         _ => StreamId { ms: now, seq: 0 },
@@ -210,28 +211,27 @@ impl Stream {
             StreamId::parse_with_optional_seq(start, 0)?
         };
 
-        let entries: Vec<RespValue> = self
-            .entries
-            .range((Excluded(start_id), Unbounded))
-            .map(|(id, values)| {
-                RespValue::Array(Some(VecDeque::from(vec![
-                    RespValue::BulkString(Some(id.to_string())),
-                    RespValue::Array(Some(VecDeque::from(
-                        values
-                            .iter()
-                            .flat_map(|(a, b)| {
-                                vec![
-                                    RespValue::BulkString(Some(a.to_string())),
-                                    RespValue::BulkString(Some(b.to_string())),
-                                ]
-                            })
-                            .collect::<Vec<RespValue>>(),
-                    ))),
-                ])))
-            })
-            .collect();
+        let mut result = VecDeque::new();
 
-        Ok(RespValue::Array(Some(VecDeque::from(entries))))
+        for (id, values) in self.entries.range((Excluded(start_id), Unbounded)) {
+            let mut flat = VecDeque::new();
+
+            for (field, value) in values {
+                flat.push_back(RespValue::BulkString(Some(field.clone())));
+                flat.push_back(RespValue::BulkString(Some(value.clone())));
+            }
+
+            result.push_back(RespValue::Array(Some(VecDeque::from(vec![
+                RespValue::BulkString(Some(id.to_string())),
+                RespValue::Array(Some(flat)),
+            ]))));
+        }
+
+        if result.is_empty() {
+            Ok(RespValue::Array(None))
+        } else {
+            Ok(RespValue::Array(Some(result)))
+        }
     }
 }
 
