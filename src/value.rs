@@ -1,6 +1,7 @@
 use std::{
     cmp::{max, min},
     collections::{BTreeMap, VecDeque},
+    default,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -50,8 +51,40 @@ impl StreamId {
         Ok(StreamId { ms, seq })
     }
 
+    pub fn parse_with_optional_seq(id: &str, default_seq: u64) -> Result<Self> {
+        let parts: Vec<&str> = id.split('-').collect();
+        let ms = parts[0]
+            .parse::<u128>()
+            .map_err(|_| anyhow::anyhow!("ERR Invalid stream ID"))?;
+
+        let seq = match parts.get(1) {
+            Some(s) => s
+                .parse::<u64>()
+                .map_err(|_| anyhow::anyhow!("ERR Invalid stream ID"))?,
+            None => {
+                if ms == 0 && default_seq == 0 {
+                    1
+                } else {
+                    default_seq
+                }
+            }
+        };
+
+        if ms == 0 && seq == 0 {
+            return Err(anyhow::anyhow!(
+                "ERR The ID specified in XADD must be greater than 0-0"
+            ));
+        }
+
+        Ok(StreamId { ms, seq })
+    }
+
     pub fn to_string(&self) -> String {
         format!("{}-{}", self.ms, self.seq)
+    }
+
+    pub fn to_resp(&self) -> RespValue {
+        RespValue::BulkString(Some(self.to_string()))
     }
 }
 
@@ -133,6 +166,34 @@ impl Stream {
 
         self.entries.insert(key.clone(), entries);
         Ok(key)
+    }
+
+    pub fn xrange(&self, start: &String, end: &String) -> Result<RespValue> {
+        let start_id = StreamId::parse_with_optional_seq(start, 0)?;
+        let end_id = StreamId::parse_with_optional_seq(end, u64::MAX)?;
+
+        let entries: Vec<RespValue> = self
+            .entries
+            .range(start_id..=end_id)
+            .map(|(id, values)| {
+                RespValue::Array(Some(VecDeque::from(vec![
+                    RespValue::BulkString(Some(id.to_string())),
+                    RespValue::Array(Some(VecDeque::from(
+                        values
+                            .iter()
+                            .flat_map(|(a, b)| {
+                                vec![
+                                    RespValue::BulkString(Some(a.to_string())),
+                                    RespValue::BulkString(Some(b.to_string())),
+                                ]
+                            })
+                            .collect::<Vec<RespValue>>(),
+                    ))),
+                ])))
+            })
+            .collect();
+
+        Ok(RespValue::Array(Some(VecDeque::from(entries))))
     }
 }
 

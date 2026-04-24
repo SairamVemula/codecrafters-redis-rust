@@ -78,6 +78,7 @@ async fn handle_connection(mut _stream: TcpStream, state: SharedState) {
                 "blpop" => handle_blpop(args, state.clone()).await,
                 "type" => handle_type(args, state.clone()).await,
                 "xadd" => handle_xadd(args, state.clone()).await,
+                "xrange" => handle_xrange(args, state.clone()).await,
                 c => panic!("Cannot handle command {}", c),
             }
         } else {
@@ -358,6 +359,7 @@ async fn handle_type(args: Vec<RespValue>, state: SharedState) -> RespValue {
         None => RespValue::SimpleString("none".to_string()),
     }
 }
+
 async fn handle_xadd(args: Vec<RespValue>, state: SharedState) -> RespValue {
     if args.len() < 4 || args.len() % 2 != 0 {
         return RespValue::Error("ERR wrong number of arguments for XADD".into());
@@ -398,6 +400,32 @@ async fn handle_xadd(args: Vec<RespValue>, state: SharedState) -> RespValue {
 
     match result {
         Ok(id) => RespValue::BulkString(Some(id.to_string())),
+        Err(e) => RespValue::Error(e.to_string()),
+    }
+}
+
+async fn handle_xrange(args: Vec<RespValue>, state: SharedState) -> RespValue {
+    if args.len() < 3  {
+        return RespValue::Error("ERR wrong number of arguments for XRANGE".into());
+    }
+
+    let key = args[0].to_string();
+    let start = args[1].to_string();
+    let end = args[2].to_string();
+
+    let state_guard = state.lock().await;
+
+    let result = match state_guard.store.get(&key) {
+        Some((v,_)) => if let Value::Stream(s) = v {
+            s.xrange(&start, &end)
+        } else {
+            Ok(RespValue::BulkString(None))
+        },
+        None => Ok(RespValue::BulkString(None))
+    };
+
+    match result {
+        Ok(r) => r,
         Err(e) => RespValue::Error(e.to_string()),
     }
 }
