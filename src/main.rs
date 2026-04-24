@@ -457,8 +457,10 @@ async fn handle_xread(args: Vec<RespValue>, state: SharedState) -> RespValue {
 
     match result {
         Ok(r) => RespValue::Array(Some(VecDeque::from(vec![
-            RespValue::BulkString(Some(key)),
-            r,
+            (RespValue::Array(Some(VecDeque::from(vec![
+                RespValue::BulkString(Some(key)),
+                r,
+            ])))),
         ]))),
         Err(e) => RespValue::Error(e.to_string()),
     }
