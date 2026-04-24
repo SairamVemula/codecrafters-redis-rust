@@ -16,7 +16,6 @@ pub enum RespValue {
     Error(String),
 }
 
-// string, list, set, zset, hash, stream, vectorset and none
 impl RespValue {
     pub fn serialize(&self) -> String {
         match self {

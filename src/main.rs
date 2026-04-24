@@ -12,7 +12,7 @@ use tokio::{
     sync::{Mutex, oneshot},
 };
 
-use crate::value::{Value, ValueWithExpiry};
+use crate::value::{Stream, Value, ValueWithExpiry};
 
 mod resp;
 mod value;
@@ -77,6 +77,7 @@ async fn handle_connection(mut _stream: TcpStream, state: SharedState) {
                 "lpop" => handle_lpop(args, state.clone()).await,
                 "blpop" => handle_blpop(args, state.clone()).await,
                 "type" => handle_type(args, state.clone()).await,
+                "xadd" => handle_xadd(args, state.clone()).await,
                 c => panic!("Cannot handle command {}", c),
             }
         } else {
@@ -355,6 +356,49 @@ async fn handle_type(args: Vec<RespValue>, state: SharedState) -> RespValue {
     match state_guard.store.get(&key) {
         Some(value) => value.0.get_resp_type(),
         None => RespValue::SimpleString("none".to_string()),
+    }
+}
+async fn handle_xadd(args: Vec<RespValue>, state: SharedState) -> RespValue {
+    if args.len() < 4 || args.len() % 2 != 0 {
+        return RespValue::Error("ERR wrong number of arguments for XADD".into());
+    }
+
+    let key = args[0].to_string();
+    let id = args[1].to_string();
+
+    let mut entries: Vec<(String, String)> = Vec::new();
+    let mut i = 2;
+
+    while i < args.len() {
+        let field = args[i].to_string();
+        let value = args[i + 1].to_string();
+        entries.push((field, value));
+        i += 2;
+    }
+
+    let mut state_guard = state.lock().await;
+
+    let result = if let Some((value, _)) = state_guard.store.get_mut(&key) {
+        match value {
+            Value::Stream(stream) => stream.xadd(id, entries),
+            _ => Err(anyhow::anyhow!("WRONGTYPE Operation against a key holding the wrong kind of value")),
+        }
+    } else {
+        let mut stream = Stream::new();
+        match stream.xadd(id, entries) {
+            Ok(entry_id) => {
+                state_guard
+                    .store
+                    .insert(key, (Value::Stream(stream), None));
+                Ok(entry_id)
+            }
+            Err(e) => Err(e),
+        }
+    };
+
+    match result {
+        Ok(id) => RespValue::BulkString(Some(id)),
+        Err(e) => RespValue::Error(e.to_string()),
     }
 }
 
