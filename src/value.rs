@@ -3,6 +3,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     default,
     time::{Instant, SystemTime, UNIX_EPOCH},
+    u128,
 };
 
 use anyhow::{Ok, Result};
@@ -169,8 +170,19 @@ impl Stream {
     }
 
     pub fn xrange(&self, start: &String, end: &String) -> Result<RespValue> {
-        let start_id = StreamId::parse_with_optional_seq(start, 0)?;
-        let end_id = StreamId::parse_with_optional_seq(end, u64::MAX)?;
+        let start_id = if start == "-" {
+            StreamId { ms: 0, seq: 0 }
+        } else {
+            StreamId::parse_with_optional_seq(start, 0)?
+        };
+        let end_id = if end == "+" {
+            StreamId {
+                ms: u128::MAX,
+                seq: u64::MAX,
+            }
+        } else {
+            StreamId::parse_with_optional_seq(end, u64::MAX)?
+        };
 
         let entries: Vec<RespValue> = self
             .entries
