@@ -72,12 +72,6 @@ impl StreamId {
             }
         };
 
-        if ms == 0 && seq == 0 {
-            return Err(anyhow::anyhow!(
-                "ERR The ID specified in XADD must be greater than 0-0"
-            ));
-        }
-
         Ok(StreamId { ms, seq })
     }
 
