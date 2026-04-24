@@ -9,10 +9,10 @@ use anyhow::Result;
 use resp::RespValue;
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{Mutex, oneshot},
+    sync::{Mutex, MutexGuard, oneshot},
 };
 
-use crate::value::{Stream, Value, ValueWithExpiry};
+use crate::value::{Stream, StreamId, Value, ValueWithExpiry};
 
 mod resp;
 mod value;
@@ -21,6 +21,7 @@ type Waiter = oneshot::Sender<RespValue>;
 struct AppState {
     store: HashMap<String, ValueWithExpiry>,
     waiters: HashMap<String, VecDeque<Waiter>>,
+    stream_waiters: HashMap<String, Vec<(StreamId, Waiter)>>,
 }
 type SharedState = Arc<Mutex<AppState>>;
 
@@ -36,6 +37,7 @@ async fn main() {
     let store: SharedState = Arc::new(Mutex::new(AppState {
         store: HashMap::new(),
         waiters: HashMap::new(),
+        stream_waiters: HashMap::new(),
     }));
 
     loop {
@@ -373,38 +375,73 @@ async fn handle_xadd(args: Vec<RespValue>, state: SharedState) -> RespValue {
     let mut i = 2;
 
     while i < args.len() {
-        let field = args[i].to_string();
-        let value = args[i + 1].to_string();
-        entries.push((field, value));
+        entries.push((args[i].to_string(), args[i + 1].to_string()));
         i += 2;
     }
 
     let mut state_guard = state.lock().await;
 
-    let result = if let Some((value, _)) = state_guard.store.get_mut(&key) {
-        match value {
-            Value::Stream(stream) => stream.xadd(id, entries),
-            _ => Err(anyhow::anyhow!(
-                "WRONGTYPE Operation against a key holding the wrong kind of value"
-            )),
-        }
-    } else {
-        let mut stream = Stream::new();
-        match stream.xadd(id, entries) {
-            Ok(entry_id) => {
-                state_guard.store.insert(key, (Value::Stream(stream), None));
-                Ok(entry_id)
+    // Insert into stream
+    let entry_id = match state_guard.store.get_mut(&key) {
+        Some((value, _)) => match value {
+            Value::Stream(stream) => match stream.xadd(id, entries) {
+                Ok(id) => id,
+                Err(e) => return RespValue::Error(e.to_string()),
+            },
+            _ => {
+                return RespValue::Error(
+                    "WRONGTYPE Operation against a key holding the wrong kind of value".into(),
+                )
             }
-            Err(e) => Err(e),
+        },
+        None => {
+            let mut stream = Stream::new();
+            let entry_id = match stream.xadd(id, entries) {
+                Ok(id) => id,
+                Err(e) => return RespValue::Error(e.to_string()),
+            };
+            state_guard
+                .store
+                .insert(key.clone(), (Value::Stream(stream), None));
+            entry_id
         }
     };
 
-    match result {
-        Ok(id) => RespValue::BulkString(Some(id.to_string())),
-        Err(e) => RespValue::Error(e.to_string()),
-    }
-}
+    // Collect waiters to wake
+    let mut to_wake = Vec::new();
 
+    if let Some(waiters) = state_guard.stream_waiters.get_mut(&key) {
+        let mut i = 0;
+
+        while i < waiters.len() {
+            if entry_id > waiters[i].0 {
+                let (last_id, tx) = waiters.remove(i);
+                to_wake.push((last_id, tx));
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    // Build responses while still having access to store
+    let mut responses = Vec::new();
+
+    if let Some((Value::Stream(stream), _)) = state_guard.store.get(&key) {
+        for (last_id, tx) in to_wake {
+            let resp = stream.xread(&last_id.to_string()).unwrap();
+            responses.push((tx, resp));
+        }
+    }
+
+    drop(state_guard);
+
+    // Wake clients
+    for (tx, resp) in responses {
+        let _ = tx.send(resp);
+    }
+
+    RespValue::BulkString(Some(entry_id.to_string()))
+}
 async fn handle_xrange(args: Vec<RespValue>, state: SharedState) -> RespValue {
     if args.len() < 3 {
         return RespValue::Error("ERR wrong number of arguments for XRANGE".into());
@@ -439,43 +476,105 @@ async fn handle_xread(args: Vec<RespValue>, state: SharedState) -> RespValue {
     }
 
     let method = args[0].to_string();
-    let keys = args[1..].to_vec();
 
-    let state_guard = state.lock().await;
+    // let state_guard: MutexGuard<'_, AppState> = state.lock().await;
 
     match method.to_lowercase().as_str() {
-        "streams" => {
-            let mut streams = vec![];
-            let len = keys.len() / 2;
-            for i in 0..len {
-                let key = keys[i].to_string();
-                let start = keys[len + i].to_string();
-                println!("{} {}", key, start);
-                let result = match state_guard.store.get(&key) {
-                    Some((v, _)) => {
-                        if let Value::Stream(s) = v {
-                            s.xread(&start)
-                        } else {
-                            Ok(RespValue::BulkString(None))
-                        }
-                    }
-                    None => Ok(RespValue::BulkString(None)),
-                };
-
-                match result {
-                    Ok(r) => streams.push(RespValue::Array(Some(VecDeque::from(vec![
-                        RespValue::BulkString(Some(key)),
-                        r,
-                    ])))),
-                    Err(e) => streams.push(RespValue::Error(e.to_string())),
-                };
-            }
-            RespValue::Array(Some(VecDeque::from(streams)))
+        "streams" => handle_xread_streams(args[1..].to_vec(), state, None).await,
+        "block" => {
+            let ms = args[1].to_string().parse::<u64>().unwrap();
+            handle_xread_streams(args[2..].to_vec(), state, Some(ms)).await
         }
         _ => RespValue::Error("ERR unknown command or unsupported XREAD option".into()),
     }
 }
 
+async fn handle_xread_streams(
+    keys: Vec<RespValue>,
+    state: SharedState,
+    ms: Option<u64>,
+) -> RespValue {
+    let len = keys.len() / 2;
+
+    let mut parsed: Vec<(String, String)> = Vec::new();
+    for i in 0..len {
+        let key = keys[i].to_string();
+        let start = keys[len + i].to_string();
+        parsed.push((key, start));
+    }
+
+    {
+        let guard = state.lock().await;
+
+        let mut streams = VecDeque::new();
+
+        for (key, start) in &parsed {
+            if let Some((v, _)) = guard.store.get(key) {
+                if let Value::Stream(s) = v {
+                    if let Ok(resp) = s.xread(start) {
+                        // Check if response actually has entries
+                        if resp != RespValue::BulkString(None) {
+                            let mut arr = VecDeque::new();
+                            arr.push_back(RespValue::BulkString(Some(key.clone())));
+                            arr.push_back(resp);
+                            streams.push_back(RespValue::Array(Some(arr)));
+                        }
+                    }
+                }
+            }
+        }
+
+        if !streams.is_empty() {
+            return RespValue::Array(Some(streams));
+        }
+    } // lock dropped
+
+    if ms.is_none() {
+        return RespValue::BulkString(None);
+    }
+
+    let mut receivers = Vec::new();
+
+    {
+        let mut guard = state.lock().await;
+
+        for (key, start) in &parsed {
+            let (tx, rx) = oneshot::channel();
+            let stream_id = StreamId::parse_with_optional_seq(start, 0).unwrap();
+            guard
+                .stream_waiters
+                .entry(key.clone())
+                .or_default()
+                .push((stream_id, tx));
+
+            receivers.push((key.clone(), rx));
+        }
+    } // lock dropped
+
+    let timeout = Duration::from_millis(ms.unwrap());
+
+    let mut streams = VecDeque::new();
+
+    for (key, rx) in receivers {
+        let result = tokio::time::timeout(timeout, rx)
+            .await
+            .ok()
+            .and_then(|r| r.ok());
+
+        if let Some(resp) = result {
+            let mut arr = VecDeque::new();
+            arr.push_back(RespValue::BulkString(Some(key)));
+            arr.push_back(resp);
+            streams.push_back(RespValue::Array(Some(arr)));
+        }
+    }
+
+    if streams.is_empty() {
+        RespValue::BulkString(None)
+    } else {
+        RespValue::Array(Some(streams))
+    }
+}
 fn extract_command(value: RespValue) -> Result<(String, Vec<RespValue>)> {
     match value {
         RespValue::Array(Some(a)) => Ok((

@@ -18,7 +18,7 @@ pub enum Value {
     List(VecDeque<String>),
     Stream(Stream),
 }
-
+#[derive(Debug, Clone)]
 pub struct Stream {
     entries: BTreeMap<StreamId, Vec<(String, String)>>,
 }
