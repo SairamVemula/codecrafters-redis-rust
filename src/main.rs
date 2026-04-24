@@ -568,7 +568,7 @@ async fn handle_xread_streams(
         streams.push_back(RespValue::Array(Some(arr)));
         RespValue::Array(Some(streams))
     } else {
-        RespValue::BulkString(None)
+        RespValue::Array(None)
     }
 }
 fn extract_command(value: RespValue) -> Result<(String, Vec<RespValue>)> {
