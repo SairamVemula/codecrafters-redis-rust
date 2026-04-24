@@ -397,7 +397,7 @@ async fn handle_xadd(args: Vec<RespValue>, state: SharedState) -> RespValue {
     };
 
     match result {
-        Ok(id) => RespValue::BulkString(Some(id)),
+        Ok(id) => RespValue::BulkString(Some(id.to_string())),
         Err(e) => RespValue::Error(e.to_string()),
     }
 }

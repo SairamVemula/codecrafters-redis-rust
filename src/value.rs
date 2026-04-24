@@ -17,25 +17,70 @@ pub enum Value {
 }
 
 pub struct Stream {
-    entries: BTreeMap<String, Vec<(String, String)>>,
+    entries: BTreeMap<StreamId, Vec<(String, String)>>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct StreamId {
+    pub ms: u128,
+    pub seq: u64,
 }
 
-fn generate_id(last_id: Option<&String>) -> String {
-    let ms = SystemTime::now()
+impl StreamId {
+    pub fn parse(id: &str) -> Result<Self> {
+        let parts: Vec<&str> = id.split('-').collect();
+
+        if parts.len() != 2 {
+            return Err(anyhow::anyhow!("ERR Invalid stream ID format"));
+        }
+
+        let ms = parts[0]
+            .parse::<u128>()
+            .map_err(|_| anyhow::anyhow!("ERR Invalid stream ID"))?;
+
+        let seq = parts[1]
+            .parse::<u64>()
+            .map_err(|_| anyhow::anyhow!("ERR Invalid stream ID"))?;
+
+        if ms == 0 && seq == 0 {
+            return Err(anyhow::anyhow!("ERR The ID specified in XADD must be greater than 0-0"));
+        }
+
+        Ok(StreamId { ms, seq })
+    }
+
+    pub fn to_string(&self) -> String {
+        format!("{}-{}", self.ms, self.seq)
+    }
+}
+
+fn generate_id(last_id: Option<&StreamId>) -> StreamId {
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_millis();
 
     match last_id {
-        Some(last) if last.starts_with(&ms.to_string()) => format!(
-            "{}-{}",
-            ms,
-            last.split("-").nth(1).unwrap().parse::<u128>().unwrap() + 1
-        ),
-        _ => format!("{}-0", ms),
+        Some(last) if last.ms == now => StreamId {
+            ms: now,
+            seq: last.seq + 1,
+        },
+        Some(last) if last.ms > now => StreamId {
+            ms: now,
+            seq: last.seq + 1,
+        },
+        _ => StreamId { ms: now, seq: 0 },
     }
 }
 
+
+fn validate_steam_id(new_id: &StreamId, last_id: Option<&StreamId>) -> Result<()> {
+    if let Some(last) = last_id {
+        if new_id <= last {
+            return Err(anyhow::anyhow!("ERR The ID specified in XADD is equal or smaller than the target stream top item"));
+        }
+    }
+    Ok(())
+}
 impl Stream {
     pub fn new() -> Self {
         Self {
@@ -43,13 +88,13 @@ impl Stream {
         }
     }
 
-    pub fn xadd(&mut self, id: String, entries: Vec<(String, String)>) -> Result<String> {
-        let key = if id == "*" {
-            let last = self.entries.keys().last();
-            generate_id(last)
-        } else {
-            id
-        };
+    pub fn xadd(&mut self, id: String, entries: Vec<(String, String)>) -> Result<StreamId> {
+        let last = self.entries.keys().last().cloned();
+        let key = if id == "*" { generate_id(last.as_ref()) } else { 
+            let parsed = StreamId::parse(&id)?;
+            validate_steam_id(&parsed, last.as_ref());
+            parsed
+         };
 
         self.entries.insert(key.clone(), entries);
         Ok(key)
