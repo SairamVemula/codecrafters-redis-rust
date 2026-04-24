@@ -92,7 +92,7 @@ impl Stream {
         let last = self.entries.keys().last().cloned();
         let key = if id == "*" { generate_id(last.as_ref()) } else { 
             let parsed = StreamId::parse(&id)?;
-            validate_steam_id(&parsed, last.as_ref());
+            validate_steam_id(&parsed, last.as_ref())?;
             parsed
          };
 
