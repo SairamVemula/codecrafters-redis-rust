@@ -140,7 +140,7 @@ async fn handle_command(
                     if curent_version != version {
                         client.queue.clear();
                         client.key_watchers.clear();
-                        return RespValue::BulkString(None);
+                        return RespValue::Array(None);
                     }
                 }
             }
