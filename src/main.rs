@@ -179,8 +179,8 @@ async fn handle_command(
             // if client.is_multi {
             //     return RespValue::Error("ERR UNWATCH inside MULTI is not allowed".into());
             // }
-            let key: String = args[0].to_string();
-            client.key_watchers.remove(&key);
+            // let key: String = args[0].to_string();
+            client.key_watchers.clear();
             RespValue::SimpleString("OK".into())
         }
         _ => {
