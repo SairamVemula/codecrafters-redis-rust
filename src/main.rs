@@ -57,10 +57,20 @@ async fn main() {
     }
 }
 
+struct ClientState {
+    is_multi: bool,
+    queue: VecDeque<(String, Vec<RespValue>)>,
+}
+
 async fn handle_connection(mut _stream: TcpStream, state: SharedState) {
     let mut handler = resp::RespHandler::new(_stream);
 
     println!("Starting read loop");
+
+    let mut client = ClientState {
+        is_multi: false,
+        queue: VecDeque::from(vec![]),
+    };
 
     loop {
         let value = handler.unserialize().await.unwrap();
@@ -69,24 +79,8 @@ async fn handle_connection(mut _stream: TcpStream, state: SharedState) {
 
         let response = if let Some(v) = value {
             let (command, args) = extract_command(v).unwrap();
-            match command.to_lowercase().as_str() {
-                "ping" => RespValue::SimpleString("PONG".to_string()),
-                "echo" => args.first().unwrap().clone(),
-                "set" => handle_set(args, state.clone()).await,
-                "get" => handle_get(args, state.clone()).await,
-                "rpush" => handle_rpush(args, state.clone()).await,
-                "lpush" => handle_lpush(args, state.clone()).await,
-                "lrange" => handle_lrange(args, state.clone()).await,
-                "llen" => handle_llen(args, state.clone()).await,
-                "lpop" => handle_lpop(args, state.clone()).await,
-                "blpop" => handle_blpop(args, state.clone()).await,
-                "type" => handle_type(args, state.clone()).await,
-                "xadd" => handle_xadd(args, state.clone()).await,
-                "xrange" => handle_xrange(args, state.clone()).await,
-                "xread" => handle_xread(args, state.clone()).await,
-                "incr" => handle_incr(args, state.clone()).await,
-                c => panic!("Cannot handle command {}", c),
-            }
+
+            handle_command(command, args, &mut client, state.clone()).await
         } else {
             break;
         };
@@ -94,6 +88,63 @@ async fn handle_connection(mut _stream: TcpStream, state: SharedState) {
         println!("Sending value {:?}", response);
 
         handler.write_value(response).await.unwrap();
+    }
+}
+
+async fn execute_command(cmd: String, args: Vec<RespValue>, state: SharedState) -> RespValue {
+    match cmd.to_lowercase().as_str() {
+        "ping" => RespValue::SimpleString("PONG".to_string()),
+        "echo" => args.first().unwrap().clone(),
+        "set" => handle_set(args, state.clone()).await,
+        "get" => handle_get(args, state.clone()).await,
+        "rpush" => handle_rpush(args, state.clone()).await,
+        "lpush" => handle_lpush(args, state.clone()).await,
+        "lrange" => handle_lrange(args, state.clone()).await,
+        "llen" => handle_llen(args, state.clone()).await,
+        "lpop" => handle_lpop(args, state.clone()).await,
+        "blpop" => handle_blpop(args, state.clone()).await,
+        "type" => handle_type(args, state.clone()).await,
+        "xadd" => handle_xadd(args, state.clone()).await,
+        "xrange" => handle_xrange(args, state.clone()).await,
+        "xread" => handle_xread(args, state.clone()).await,
+        "incr" => handle_incr(args, state.clone()).await,
+        c => panic!("Cannot handle command {}", c),
+    }
+}
+
+async fn handle_command(
+    cmd: String,
+    args: Vec<RespValue>,
+    client: &mut ClientState,
+    state: SharedState,
+) -> RespValue {
+    match cmd.to_lowercase().as_str() {
+        "multi" => {
+            client.is_multi = true;
+            RespValue::SimpleString("OK".into())
+        }
+        "exec" => {
+            if !client.is_multi {
+                return RespValue::Error("ERR EXEC without MULTI".into());
+            }
+
+            let mut results = VecDeque::new();
+
+            while let Some((cmd, args)) = client.queue.pop_front() {
+                let resp = execute_command(cmd, args, state.clone()).await;
+                results.push_back(resp);
+            }
+
+            RespValue::Array(Some(results))
+        }
+        _ => {
+            if client.is_multi {
+                client.queue.push_back((cmd, args));
+                return RespValue::SimpleString("OK".into());
+            }
+
+            execute_command(cmd, args, state).await
+        }
     }
 }
 
@@ -606,7 +657,6 @@ async fn handle_incr(args: Vec<RespValue>, state: SharedState) -> RespValue {
 
     match entry {
         Some((value, expiry)) => {
-
             if let Some(ex) = expiry {
                 if Instant::now() > *ex {
                     let new_val = Value::Integer(1);
