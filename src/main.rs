@@ -28,14 +28,29 @@ struct AppState {
 }
 type SharedState = Arc<Mutex<AppState>>;
 
+fn get_port() -> u16 {
+    let args: Vec<String> = std::env::args().collect();
+
+    for i in 0..args.len() {
+        if args[i] == "--port" {
+            if let Some(port) = args.get(i + 1) {
+                return port.parse().unwrap_or(6379);
+            }
+        }
+    }
+    6379
+}
+
 #[tokio::main]
 async fn main() {
     // You can use print statements as follows for debugging, they'll be visible when running tests.
     println!("Logs from your program will appear here!");
-
+    let port = get_port();
     // Uncomment the code below to pass the first stage
     //
-    let listener = TcpListener::bind("127.0.0.1:6379").await.unwrap();
+    let listener = TcpListener::bind(format!("127.0.0.1:{}", port))
+        .await
+        .unwrap();
 
     let store: SharedState = Arc::new(Mutex::new(AppState {
         store: HashMap::new(),
