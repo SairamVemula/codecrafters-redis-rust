@@ -138,6 +138,14 @@ async fn handle_command(
 
             RespValue::Array(Some(results))
         }
+        "discard" => {
+            if !client.is_multi {
+                return RespValue::Error("ERR DISCARD without MULTI".into());
+            }
+            client.is_multi = false;
+            client.queue.clear();
+            RespValue::SimpleString("OK".into())
+        }
         _ => {
             if client.is_multi {
                 client.queue.push_back((cmd, args));
