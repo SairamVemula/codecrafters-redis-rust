@@ -84,6 +84,7 @@ async fn handle_connection(mut _stream: TcpStream, state: SharedState) {
                 "xadd" => handle_xadd(args, state.clone()).await,
                 "xrange" => handle_xrange(args, state.clone()).await,
                 "xread" => handle_xread(args, state.clone()).await,
+                "incr" => handle_incr(args, state.clone()).await,
                 c => panic!("Cannot handle command {}", c),
             }
         } else {
@@ -596,6 +597,42 @@ async fn handle_xread_streams(
         RespValue::Array(None)
     }
 }
+// ERR value is not an integer or out of range
+async fn handle_incr(args: Vec<RespValue>, state: SharedState) -> RespValue {
+    let key = args[0].to_string();
+    let mut state_guard = state.lock().await;
+
+    let entry = state_guard.store.get_mut(&key);
+
+    match entry {
+        Some((value, expiry)) => {
+
+            if let Some(ex) = expiry {
+                if Instant::now() > *ex {
+                    let new_val = Value::Integer(1);
+                    *value = new_val.clone();
+                    *expiry = None;
+                    return new_val.to_resp();
+                }
+            }
+
+            match value.to_int() {
+                Ok(num) => {
+                    let new_val = Value::Integer(num + 1);
+                    *value = new_val.clone();
+                    new_val.to_resp()
+                }
+                Err(e) => RespValue::Error(e.to_string()),
+            }
+        }
+        None => {
+            let new_val = Value::Integer(1);
+            state_guard.store.insert(key, (new_val.clone(), None));
+            new_val.to_resp()
+        }
+    }
+}
+
 fn extract_command(value: RespValue) -> Result<(String, Vec<RespValue>)> {
     match value {
         RespValue::Array(Some(a)) => Ok((

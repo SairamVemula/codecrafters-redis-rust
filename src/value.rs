@@ -13,8 +13,10 @@ use crate::resp::RespValue;
 
 pub type ValueWithExpiry = (Value, Option<Instant>);
 
+#[derive(Debug, Clone)]
 pub enum Value {
     Text(String),
+    Integer(isize),
     List(VecDeque<String>),
     Stream(Stream),
 }
@@ -242,6 +244,7 @@ impl Value {
             Self::Text(_) => RespValue::SimpleString("string".to_string()),
             Self::List(_) => RespValue::SimpleString("list".to_string()),
             Self::Stream(_) => RespValue::SimpleString("stream".to_string()),
+            Self::Integer(_) => RespValue::SimpleString("integer".to_string()),
             // _ => panic!("no implementation found"),
         }
     }
@@ -256,6 +259,19 @@ impl Value {
             Self::Text(s) => s.len(),
             Self::List(v) => v.len(),
             Self::Stream(v) => v.entries.len(),
+            Self::Integer(v) => v.clone() as usize,
+        }
+    }
+
+    pub fn to_int(&self) -> Result<isize> {
+        match self {
+            Self::Integer(n) => Ok(*n),
+            Self::Text(s) => s
+                .parse::<isize>()
+                .map_err(|_| anyhow::anyhow!("ERR value is not an integer or out of range")),
+            _ => Err(anyhow::anyhow!(
+                "ERR value is not an integer or out of range"
+            )),
         }
     }
     pub fn to_resp(&self) -> RespValue {
@@ -266,6 +282,7 @@ impl Value {
                     .map(|v| RespValue::BulkString(Some(v.clone())))
                     .collect(),
             )),
+            Self::Integer(n) => RespValue::Integer(n.clone()),
             _ => panic!("no implementation found"),
         }
     }
