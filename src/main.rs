@@ -141,7 +141,7 @@ async fn handle_command(
         _ => {
             if client.is_multi {
                 client.queue.push_back((cmd, args));
-                return RespValue::SimpleString("OK".into());
+                return RespValue::SimpleString("QUEUED".into());
             }
 
             execute_command(cmd, args, state).await
