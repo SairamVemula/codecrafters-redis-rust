@@ -198,6 +198,9 @@ async fn handle_command(
             client.key_watchers.clear();
             RespValue::SimpleString("OK".into())
         }
+        "info" => {
+            RespValue::BulkString(Some("role:master".into()))
+        }
         _ => {
             if client.is_multi {
                 client.queue.push_back((cmd, args));
