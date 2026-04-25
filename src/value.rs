@@ -251,6 +251,7 @@ impl Value {
     pub fn to_string(&self) -> String {
         match self {
             Self::Text(s) => s.clone(),
+            Self::Integer(s) => s.to_string(),
             _ => "".to_string(),
         }
     }
