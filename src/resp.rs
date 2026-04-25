@@ -95,7 +95,9 @@ impl RespHandler {
     }
 
     pub async fn write_value(&mut self, value: RespValue) -> Result<()> {
-        self.stream.write(value.serialize().as_bytes()).await?;
+        let serialized = value.serialize();
+        // println!("serialized = \"{}\"",serialized);
+        self.stream.write(serialized.as_bytes()).await?;
         Ok(())
     }
 }

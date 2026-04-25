@@ -127,6 +127,7 @@ async fn handle_command(
             if !client.is_multi {
                 return RespValue::Error("ERR EXEC without MULTI".into());
             }
+            client.is_multi = false;
 
             let mut results = VecDeque::new();
 
