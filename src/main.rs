@@ -24,6 +24,7 @@ struct AppState {
     store: HashMap<String, ValueWithExpiry>,
     waiters: HashMap<String, VecDeque<Waiter>>,
     stream_waiters: HashMap<String, Vec<(StreamId, StreamWaiter)>>,
+    key_versions: HashMap<String, usize>,
 }
 type SharedState = Arc<Mutex<AppState>>;
 
@@ -40,6 +41,7 @@ async fn main() {
         store: HashMap::new(),
         waiters: HashMap::new(),
         stream_waiters: HashMap::new(),
+        key_versions: HashMap::new(),
     }));
 
     loop {
@@ -60,6 +62,7 @@ async fn main() {
 struct ClientState {
     is_multi: bool,
     queue: VecDeque<(String, Vec<RespValue>)>,
+    key_watchers: HashMap<String, usize>,
 }
 
 async fn handle_connection(mut _stream: TcpStream, state: SharedState) {
@@ -70,6 +73,7 @@ async fn handle_connection(mut _stream: TcpStream, state: SharedState) {
     let mut client = ClientState {
         is_multi: false,
         queue: VecDeque::from(vec![]),
+        key_watchers: HashMap::new(),
     };
 
     loop {
@@ -129,6 +133,17 @@ async fn handle_command(
             }
             client.is_multi = false;
 
+            {
+                let state_guard = state.lock().await;
+                for (key, version) in &client.key_watchers {
+                    let curent_version = state_guard.key_versions.get(key).unwrap_or(&0);
+                    if curent_version != version {
+                        client.queue.clear();
+                        client.key_watchers.clear();
+                        return RespValue::BulkString(None);
+                    }
+                }
+            }
             let mut results = VecDeque::new();
 
             while let Some((cmd, args)) = client.queue.pop_front() {
@@ -136,6 +151,7 @@ async fn handle_command(
                 results.push_back(resp);
             }
 
+            client.key_watchers.clear();
             RespValue::Array(Some(results))
         }
         "discard" => {
@@ -144,6 +160,27 @@ async fn handle_command(
             }
             client.is_multi = false;
             client.queue.clear();
+            client.key_watchers.clear();
+            RespValue::SimpleString("OK".into())
+        }
+        "watch" => {
+            if client.is_multi {
+                return RespValue::Error("ERR WATCH inside MULTI is not allowed".into());
+            }
+            let state_guard = state.lock().await;
+            for arg in args {
+                let key = arg.to_string();
+                let version = state_guard.key_versions.get(&key).unwrap_or(&0);
+                client.key_watchers.insert(key, *version);
+            }
+            RespValue::SimpleString("OK".into())
+        }
+        "unwatch" => {
+            // if client.is_multi {
+            //     return RespValue::Error("ERR UNWATCH inside MULTI is not allowed".into());
+            // }
+            let key: String = args[0].to_string();
+            client.key_watchers.remove(&key);
             RespValue::SimpleString("OK".into())
         }
         _ => {
@@ -178,7 +215,13 @@ async fn handle_set(args: Vec<RespValue>, state: SharedState) -> RespValue {
             }
         }
     }
-    state_guard.store.insert(key, (Value::Text(value), expiry));
+    state_guard
+        .store
+        .insert(key.clone(), (Value::Text(value), expiry));
+
+    //Updating key version
+    *state_guard.key_versions.entry(key).or_insert(0) += 1;
+
     RespValue::SimpleString("OK".to_string())
 }
 async fn handle_get(args: Vec<RespValue>, state: SharedState) -> RespValue {
@@ -205,6 +248,9 @@ async fn handle_rpush(args: Vec<RespValue>, state: SharedState) -> RespValue {
     let mut values: VecDeque<String> = args[1..].iter().map(|v| v.to_string()).collect();
 
     let mut state_guard = state.lock().await;
+
+    //Updating key version
+    *state_guard.key_versions.entry(key.clone()).or_insert(0) += 1;
 
     let mut served = 0;
     if let Some(waiters) = state_guard.waiters.get_mut(&key) {
@@ -265,6 +311,9 @@ async fn handle_lpush(args: Vec<RespValue>, state: SharedState) -> RespValue {
     let mut values: VecDeque<String> = args[1..].iter().map(|v| v.to_string()).collect();
 
     let mut state_guard = state.lock().await;
+
+    //Updating key version
+    *state_guard.key_versions.entry(key.clone()).or_insert(0) += 1;
 
     let mut served = 0;
     if let Some(waiters) = state_guard.waiters.get_mut(&key) {
@@ -361,6 +410,9 @@ async fn handle_lpop(args: Vec<RespValue>, state: SharedState) -> RespValue {
 
     let mut state_guard = state.lock().await;
 
+    //Updating key version
+    *state_guard.key_versions.entry(key.clone()).or_insert(0) += 1;
+
     let entry = state_guard.store.get_mut(&key);
     match entry {
         Some((value, _)) => {
@@ -390,6 +442,9 @@ async fn handle_blpop(args: Vec<RespValue>, state: SharedState) -> RespValue {
 
     {
         let mut state_guard = state.lock().await;
+
+        //Updating key version
+        *state_guard.key_versions.entry(key.clone()).or_insert(0) += 1;
 
         if let Some((value, _)) = state_guard.store.get_mut(&key) {
             return match value.lpop() {
