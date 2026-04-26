@@ -22,23 +22,40 @@ pub async fn handle_psync(args: Vec<RespValue>, ctx: &mut Context) -> RespValue 
         ctx.config.master_replid, ctx.config.master_repl_offset
     ))
     .into_bytes();
-    pub const EMPTY_RDB: &[u8] = &[
-        0x52, 0x45, 0x44, 0x49, 0x53, 0x30, 0x30, 0x31, 0x31, // "REDIS0011"
-        0xFA, 0x09, 0x72, 0x65, 0x64, 0x69, 0x73, 0x2D, 0x76, 0x65, 0x72, // redis-ver
-        0x05, 0x37, 0x2E, 0x39, // "7.9"
-        0xFA, 0x0A, 0x72, 0x65, 0x64, 0x69, 0x73, 0x2D, 0x62, 0x69, 0x74, 0x73, // redis-bits
-        0xC0, 0x40, // 64-bit
-        0xFE, 0x00, // db selector
-        0xFB, 0x00, 0x00, // keyspace stats (0 keys)
-        0xFF, // EOF
-        0x00, 0x00,
-    ];
-    let file_resp = format!("${}\r\n", EMPTY_RDB.len());
+    let empty_rdb = hex_decode("524544495330303131fa0972656469732d76657205372e322e30fa0a72656469732d62697473c040fa056374696d65c26d08bc65fa08757365642d6d656dc2b0c41000fa08616f662d62617365c000fff06e3bfec0ff5aa2").unwrap();
+    let file_resp = format!("${}\r\n", empty_rdb.len());
 
     resp.extend_from_slice(file_resp.as_bytes());
-    resp.extend_from_slice(EMPTY_RDB);
+    resp.extend_from_slice(&empty_rdb);
 
     RespValue::Multiple(resp)
+}
+
+pub fn hex_decode(input: &str) -> Result<Vec<u8>, String> {
+    let bytes = input.as_bytes();
+
+    if bytes.len() % 2 != 0 {
+        return Err("hex string must have even length".to_string());
+    }
+
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+
+    for i in (0..bytes.len()).step_by(2) {
+        let hi = hex_val(bytes[i])?;
+        let lo = hex_val(bytes[i + 1])?;
+        out.push((hi << 4) | lo);
+    }
+
+    Ok(out)
+}
+
+fn hex_val(b: u8) -> Result<u8, String> {
+    match b {
+        b'0'..=b'9' => Ok(b - b'0'),
+        b'a'..=b'f' => Ok(b - b'a' + 10),
+        b'A'..=b'F' => Ok(b - b'A' + 10),
+        _ => Err(format!("invalid hex char: {}", b as char)),
+    }
 }
 
 #[cfg(test)]
