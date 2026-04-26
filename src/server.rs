@@ -87,26 +87,7 @@ impl Server {
         let config = ServerConfig::new();
         println!("config = {:?}", config);
         if let ServerRole::Replica { host, port } = config.clone().role {
-            let stream = TcpStream::connect(format!("{}:{}", host, port))
-                .await
-                .unwrap();
-
-            let mut handler = RespHandler::new(stream);
-
-            println!("Sending PING to master");
-
-            handler
-                .write_value(RespValue::Array(Some(VecDeque::from(vec![
-                    RespValue::new_bulk_string("PING"),
-                    RespValue::new_array(
-                        ["REPLCONF", "listening-port", &config.port.to_string()].to_vec(),
-                    ),
-                    RespValue::new_array(
-                        ["REPLCONF", "capa", "psync2"].to_vec(),
-                    ),
-                ]))))
-                .await
-                .unwrap();
+            handshake(&host, &port, config.port).await
         }
 
         let listener = TcpListener::bind(format!("{}:{}", config.host, config.port))
@@ -115,4 +96,44 @@ impl Server {
 
         Self { config, listener }
     }
+}
+pub async fn handshake(host: &String, port: &u16, listening_port: u16) {
+    let stream = TcpStream::connect(format!("{}:{}", host, port))
+        .await
+        .unwrap();
+
+    let mut handler = RespHandler::new(stream);
+
+    // 1. PING
+    handler.write_value(cmd(&["PING"])).await.unwrap();
+    handler.unserialize().await.unwrap();
+
+    // 2. REPLCONF listening-port
+    handler
+        .write_value(cmd(&[
+            "REPLCONF",
+            "listening-port",
+            listening_port.to_string().as_str(),
+        ]))
+        .await
+        .unwrap();
+
+    handler.unserialize().await.unwrap();
+
+    // 3. REPLCONF capa psync2
+    handler
+        .write_value(cmd(&["REPLCONF", "capa", "psync2"]))
+        .await
+        .unwrap();
+
+    handler.unserialize().await.unwrap();
+}
+
+fn cmd(parts: &[&str]) -> RespValue {
+    RespValue::Array(Some(
+        parts
+            .iter()
+            .map(|s| RespValue::BulkString(Some((*s).to_string())))
+            .collect(),
+    ))
 }
