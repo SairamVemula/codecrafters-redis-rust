@@ -12,9 +12,13 @@ use tokio::{
     sync::{Mutex, MutexGuard, mpsc, oneshot},
 };
 
-use crate::value::{Stream, StreamId, Value, ValueWithExpiry};
+use crate::{
+    server::{Server, ServerConfig},
+    value::{Stream, StreamId, Value, ValueWithExpiry},
+};
 
 mod resp;
+mod server;
 mod value;
 
 type Waiter = oneshot::Sender<RespValue>;
@@ -28,29 +32,13 @@ struct AppState {
 }
 type SharedState = Arc<Mutex<AppState>>;
 
-fn get_port() -> u16 {
-    let args: Vec<String> = std::env::args().collect();
-
-    for i in 0..args.len() {
-        if args[i] == "--port" {
-            if let Some(port) = args.get(i + 1) {
-                return port.parse().unwrap_or(6379);
-            }
-        }
-    }
-    6379
-}
-
 #[tokio::main]
 async fn main() {
     // You can use print statements as follows for debugging, they'll be visible when running tests.
     println!("Logs from your program will appear here!");
-    let port = get_port();
     // Uncomment the code below to pass the first stage
     //
-    let listener = TcpListener::bind(format!("127.0.0.1:{}", port))
-        .await
-        .unwrap();
+    let Server { config, listener } = Server::new().await;
 
     let store: SharedState = Arc::new(Mutex::new(AppState {
         store: HashMap::new(),
@@ -62,10 +50,11 @@ async fn main() {
     loop {
         let stream = listener.accept().await;
         let store = store.clone();
+        let config = config.clone();
         match stream {
             Ok((_stream, _)) => {
                 println!("accepted new connection");
-                tokio::spawn(async move { handle_connection(_stream, store).await });
+                tokio::spawn(async move { handle_connection(config, _stream, store).await });
             }
             Err(e) => {
                 println!("error: {}", e);
@@ -80,7 +69,7 @@ struct ClientState {
     key_watchers: HashMap<String, usize>,
 }
 
-async fn handle_connection(mut _stream: TcpStream, state: SharedState) {
+async fn handle_connection(config: ServerConfig, mut _stream: TcpStream, state: SharedState) {
     let mut handler = resp::RespHandler::new(_stream);
 
     println!("Starting read loop");
@@ -99,7 +88,7 @@ async fn handle_connection(mut _stream: TcpStream, state: SharedState) {
         let response = if let Some(v) = value {
             let (command, args) = extract_command(v).unwrap();
 
-            handle_command(command, args, &mut client, state.clone()).await
+            handle_command(config.clone(), command, args, &mut client, state.clone()).await
         } else {
             break;
         };
@@ -132,6 +121,7 @@ async fn execute_command(cmd: String, args: Vec<RespValue>, state: SharedState) 
 }
 
 async fn handle_command(
+    config: ServerConfig,
     cmd: String,
     args: Vec<RespValue>,
     client: &mut ClientState,
@@ -198,9 +188,7 @@ async fn handle_command(
             client.key_watchers.clear();
             RespValue::SimpleString("OK".into())
         }
-        "info" => {
-            RespValue::BulkString(Some("role:master".into()))
-        }
+        "info" => handle_info(config, args).await,
         _ => {
             if client.is_multi {
                 client.queue.push_back((cmd, args));
@@ -210,6 +198,10 @@ async fn handle_command(
             execute_command(cmd, args, state).await
         }
     }
+}
+
+async fn handle_info(config: ServerConfig, args: Vec<RespValue>) -> RespValue{
+    config.info()
 }
 
 async fn handle_set(args: Vec<RespValue>, state: SharedState) -> RespValue {
