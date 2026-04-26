@@ -1,6 +1,9 @@
 #![allow(unused_imports)]
 use std::{
-    collections::{HashMap, VecDeque}, env::args, sync::Arc, time::{Duration, Instant}
+    collections::{HashMap, VecDeque},
+    env::args,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
 use anyhow::Result;
@@ -79,21 +82,28 @@ async fn handle_connection(config: ServerConfig, mut _stream: TcpStream, state: 
     };
 
     loop {
-        let value = handler.unserialize().await.unwrap();
+        match handler.unserialize().await {
+            Ok(value) => {
+                let response = if let Some(v) = value {
+                    let (command, args) = extract_command(v).unwrap();
 
-        println!("Got value {:?}", value);
+                    handle_command(config.clone(), command, args, &mut client, state.clone()).await
+                } else {
+                    break;
+                };
 
-        let response = if let Some(v) = value {
-            let (command, args) = extract_command(v).unwrap();
+                println!("Sending value {:?}", response);
+                if let Err(e) = handler.write_all(response).await {
+                    eprintln!("write error: {e}");
+                    break;
+                }
+            }
 
-            handle_command(config.clone(), command, args, &mut client, state.clone()).await
-        } else {
-            break;
-        };
-
-        println!("Sending value {:?}", response);
-
-        handler.write_value(response).await.unwrap();
+            Err(e) => {
+                eprintln!("read error: {e}");
+                break;
+            }
+        }
     }
 }
 
@@ -125,6 +135,7 @@ async fn handle_command(
     client: &mut ClientState,
     state: SharedState,
 ) -> RespValue {
+    println!("cmd = {}", cmd);
     match cmd.to_lowercase().as_str() {
         "multi" => {
             client.is_multi = true;
@@ -199,7 +210,7 @@ async fn handle_command(
     }
 }
 
-async fn handle_info(config: ServerConfig, args: Vec<RespValue>) -> RespValue{
+async fn handle_info(config: ServerConfig, args: Vec<RespValue>) -> RespValue {
     config.info()
 }
 
@@ -209,7 +220,7 @@ async fn handle_replconf(args: Vec<RespValue>) -> RespValue {
     match key.to_lowercase().as_str() {
         "listening-port" => RespValue::SimpleString("OK".into()),
         "capa" => RespValue::SimpleString("OK".into()),
-        _ => panic!("not implemented")
+        _ => panic!("not implemented"),
     }
 }
 
