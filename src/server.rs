@@ -1,5 +1,10 @@
+use std::collections::VecDeque;
+
 use clap::Parser;
-use tokio::{io::AsyncWriteExt, net::TcpListener};
+use tokio::{
+    io::AsyncWriteExt,
+    net::{TcpListener, TcpStream},
+};
 
 use crate::resp::{RespHandler, RespValue};
 
@@ -15,7 +20,7 @@ pub struct Args {
     pub replicaof: Option<String>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum ServerRole {
     Master,
     Replica { host: String, port: u16 },
@@ -30,7 +35,7 @@ impl ServerRole {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ServerConfig {
     host: String,
     port: u16,
@@ -80,14 +85,22 @@ pub struct Server {
 impl Server {
     pub async fn new() -> Self {
         let config = ServerConfig::new();
-
+        println!("config = {:?}", config);
         if let ServerRole::Replica { host, port } = config.clone().role {
-            let listener = TcpListener::bind(format!("{}:{}", host, port))
+            let stream = TcpStream::connect(format!("{}:{}", host, port))
                 .await
                 .unwrap();
-            let (stream, _) = listener.accept().await.unwrap();
+
             let mut handler = RespHandler::new(stream);
-            let _ = handler.write_value(RespValue::BulkString(Some("PING".into())));
+
+            println!("Sending PING to master");
+
+            handler
+                .write_value(RespValue::Array(Some(VecDeque::from(vec![
+                    RespValue::BulkString(Some("PING".into())),
+                ]))))
+                .await
+                .unwrap();
         }
 
         let listener = TcpListener::bind(format!("{}:{}", config.host, config.port))
