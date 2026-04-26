@@ -218,7 +218,7 @@ async fn handle_replconf(args: Vec<RespValue>) -> RespValue {
 }
 
 async fn handle_psync(config: ServerConfig, args: Vec<RespValue>) -> RespValue {
-    RespValue::SimpleString(format!("FULLRESYNC {}", config.master_replid))
+    RespValue::SimpleString(format!("FULLRESYNC {} {}", config.master_replid, config.master_repl_offset))
 }
 
 async fn handle_set(args: Vec<RespValue>, state: SharedState) -> RespValue {

@@ -85,7 +85,7 @@ pub struct Server {
 impl Server {
     pub async fn new() -> Self {
         let config = ServerConfig::new();
-        println!("config = {:?}", config);
+        // println!("config = {:?}", config);
         if let ServerRole::Replica { host, port } = config.clone().role {
             handshake(&host, &port, config.port).await
         }
