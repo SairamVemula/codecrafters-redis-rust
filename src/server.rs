@@ -97,7 +97,13 @@ impl Server {
 
             handler
                 .write_value(RespValue::Array(Some(VecDeque::from(vec![
-                    RespValue::BulkString(Some("PING".into())),
+                    RespValue::new_bulk_string("PING"),
+                    RespValue::new_array(
+                        ["REPLCONF", "listening-port", &config.port.to_string()].to_vec(),
+                    ),
+                    RespValue::new_array(
+                        ["REPLCONF", "capa", "psync2"].to_vec(),
+                    ),
                 ]))))
                 .await
                 .unwrap();

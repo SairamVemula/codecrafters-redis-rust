@@ -1,8 +1,6 @@
 #![allow(unused_imports)]
 use std::{
-    collections::{HashMap, VecDeque},
-    sync::Arc,
-    time::{Duration, Instant},
+    collections::{HashMap, VecDeque}, env::args, sync::Arc, time::{Duration, Instant}
 };
 
 use anyhow::Result;
@@ -189,6 +187,7 @@ async fn handle_command(
             RespValue::SimpleString("OK".into())
         }
         "info" => handle_info(config, args).await,
+        "replconf" => handle_replconf(args).await,
         _ => {
             if client.is_multi {
                 client.queue.push_back((cmd, args));
@@ -202,6 +201,16 @@ async fn handle_command(
 
 async fn handle_info(config: ServerConfig, args: Vec<RespValue>) -> RespValue{
     config.info()
+}
+
+async fn handle_replconf(args: Vec<RespValue>) -> RespValue {
+    let key = args[0].to_string();
+
+    match key.to_lowercase().as_str() {
+        "listening-port" => RespValue::SimpleString("OK".into()),
+        "capa" => RespValue::SimpleString("OK".into()),
+        _ => panic!("not implemented")
+    }
 }
 
 async fn handle_set(args: Vec<RespValue>, state: SharedState) -> RespValue {

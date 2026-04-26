@@ -17,6 +17,42 @@ pub enum RespValue {
 }
 
 impl RespValue {
+    pub fn new_simple_string<S: Into<String>>(value: S) -> Self {
+        RespValue::SimpleString(value.into())
+    }
+
+    pub fn new_bulk_string<S: Into<String>>(value: S) -> Self {
+        RespValue::BulkString(Some(value.into()))
+    }
+
+    pub fn new_null_bulk_string() -> Self {
+        RespValue::BulkString(None)
+    }
+
+    pub fn new_array<T>(values: Vec<T>) -> Self
+    where
+        T: Into<String>,
+    {
+        RespValue::Array(Some(
+            values
+                .into_iter()
+                .map(|v| RespValue::new_bulk_string(v))
+                .collect(),
+        ))
+    }
+
+    pub fn new_null_array() -> Self {
+        RespValue::Array(None)
+    }
+
+    pub fn new_integer(value: isize) -> Self {
+        RespValue::Integer(value)
+    }
+
+    pub fn new_error<S: Into<String>>(value: S) -> Self {
+        RespValue::Error(value.into())
+    }
+
     pub fn serialize(&self) -> String {
         match self {
             RespValue::SimpleString(s) => format!("+{}\r\n", s),
@@ -24,7 +60,14 @@ impl RespValue {
             RespValue::BulkString(None) => format!("$-1\r\n"),
             RespValue::Integer(num) => format!(":{}\r\n", num),
             RespValue::Error(s) => format!("-{}\r\n", s),
-            RespValue::Array(Some(arr)) => format!("*{}\r\n{}", arr.len(), arr.iter().map(|a| a.serialize()).collect::<Vec<_>>().join("")),
+            RespValue::Array(Some(arr)) => format!(
+                "*{}\r\n{}",
+                arr.len(),
+                arr.iter()
+                    .map(|a| a.serialize())
+                    .collect::<Vec<_>>()
+                    .join("")
+            ),
             RespValue::Array(None) => format!("*-1\r\n"),
             // _ => panic!("Value serialize failed"),
         }
