@@ -54,29 +54,29 @@ impl RespValue {
         RespValue::Error(value.into())
     }
 
-    // pub fn serialize(&self) -> String {
-    //     match self {
-    //         RespValue::SimpleString(s) => format!("+{}\r\n", s),
-    //         RespValue::BulkString(Some(s)) => format!("${}\r\n{}\r\n", s.len(), s),
-    //         RespValue::BulkString(None) => format!("$-1\r\n"),
-    //         RespValue::Integer(num) => format!(":{}\r\n", num),
-    //         RespValue::Error(s) => format!("-{}\r\n", s),
-    //         RespValue::Array(Some(arr)) => format!(
-    //             "*{}\r\n{}",
-    //             arr.len(),
-    //             arr.iter()
-    //                 .map(|a| a.serialize())
-    //                 .collect::<Vec<_>>()
-    //                 .join("")
-    //         ),
-    //         RespValue::Array(None) => format!("*-1\r\n"),
-    //         RespValue::Multiple(values) => values
-    //             .iter()
-    //             .map(|v| v.serialize())
-    //             .collect::<Vec<_>>()
-    //             .join(""),
-    //     }
-    // }
+    pub fn serialize(&self) -> String {
+        match self {
+            RespValue::SimpleString(s) => format!("+{}\r\n", s),
+            RespValue::BulkString(Some(s)) => format!("${}\r\n{}\r\n", s.len(), s),
+            RespValue::BulkString(None) => format!("$-1\r\n"),
+            RespValue::Integer(num) => format!(":{}\r\n", num),
+            RespValue::Error(s) => format!("-{}\r\n", s),
+            RespValue::Array(Some(arr)) => format!(
+                "*{}\r\n{}",
+                arr.len(),
+                arr.iter()
+                    .map(|a| a.serialize())
+                    .collect::<Vec<_>>()
+                    .join("")
+            ),
+            RespValue::Array(None) => format!("*-1\r\n"),
+            RespValue::Multiple(values) => values
+                .iter()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join(""),
+        }
+    }
 
     pub fn into_bytes(&self) -> Vec<u8> {
         match self {
