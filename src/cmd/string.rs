@@ -30,7 +30,7 @@ pub async fn handle_set(args: Vec<RespValue>, ctx: &mut Context) -> RespValue {
         .insert(key.clone(), (Value::Text(value), expiry));
 
     //Updating key version
-    *ctx.state.lock().await.key_versions.entry(key).or_insert(0) += 1;
+    *state_guard.key_versions.entry(key).or_insert(0) += 1;
 
     RespValue::SimpleString("OK".to_string())
 }

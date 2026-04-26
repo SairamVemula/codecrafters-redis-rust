@@ -11,12 +11,12 @@ pub async fn handle_rpush(args: Vec<RespValue>, ctx: &mut Context) -> RespValue 
     let mut values: VecDeque<String> = args[1..].iter().map(|v| v.to_string()).collect();
 
     
+    let mut state_guard = ctx.state.lock().await;
 
     //Updating key version
-    *ctx.state.lock().await.key_versions.entry(key.clone()).or_insert(0) += 1;
+    *state_guard.key_versions.entry(key.clone()).or_insert(0) += 1;
 
     let mut served = 0;
-    let mut state_guard = ctx.state.lock().await;
     if let Some(waiters) = state_guard.waiters.get_mut(&key) {
         while let Some(waiter) = waiters.pop_front() {
             let value = values.pop_front().unwrap();
