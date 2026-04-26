@@ -93,7 +93,10 @@ impl Server {
 
             let mut handler = RespHandler::new(stream);
 
-            let cmds = vec![
+            println!("Sending PING to master");
+
+            handler
+                .write_value(RespValue::Array(Some(VecDeque::from(vec![
                     RespValue::new_bulk_string("PING"),
                     RespValue::new_array(
                         ["REPLCONF", "listening-port", &config.port.to_string()].to_vec(),
@@ -101,11 +104,9 @@ impl Server {
                     RespValue::new_array(
                         ["REPLCONF", "capa", "psync2"].to_vec(),
                     ),
-                ];
-                for cmd in cmds {
-                    handler.write(cmd).await.unwrap();
-                    handler.unserialize().await.unwrap();
-                }
+                ]))))
+                .await
+                .unwrap();
         }
 
         let listener = TcpListener::bind(format!("{}:{}", config.host, config.port))
