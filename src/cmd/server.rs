@@ -22,11 +22,21 @@ pub async fn handle_psync(args: Vec<RespValue>, ctx: &mut Context) -> RespValue 
         ctx.config.master_replid, ctx.config.master_repl_offset
     ))
     .into_bytes();
-    let rdb = "524544495330303131fa0972656469732d76657205372e322e30fa0a72656469732d62697473c040fa056374696d65c26d08bc65fa08757365642d6d656dc2b0c41000fa08616f662d62617365c000fff06e3bfec0ff5aa2".as_bytes();
-    let file_resp = format!("${}\r\n", rdb.len());
+    pub const EMPTY_RDB: &[u8] = &[
+        0x52, 0x45, 0x44, 0x49, 0x53, 0x30, 0x30, 0x31, 0x31, // "REDIS0011"
+        0xFA, 0x09, 0x72, 0x65, 0x64, 0x69, 0x73, 0x2D, 0x76, 0x65, 0x72, // redis-ver
+        0x05, 0x37, 0x2E, 0x39, // "7.9"
+        0xFA, 0x0A, 0x72, 0x65, 0x64, 0x69, 0x73, 0x2D, 0x62, 0x69, 0x74, 0x73, // redis-bits
+        0xC0, 0x40, // 64-bit
+        0xFE, 0x00, // db selector
+        0xFB, 0x00, 0x00, // keyspace stats (0 keys)
+        0xFF, // EOF
+        0x00, 0x00,
+    ];
+    let file_resp = format!("${}\r\n", EMPTY_RDB.len());
 
     resp.extend_from_slice(file_resp.as_bytes());
-    resp.extend_from_slice(rdb);
+    resp.extend_from_slice(EMPTY_RDB);
 
     println!("{}", String::from_utf8(resp.clone()).unwrap());
 
