@@ -1,7 +1,7 @@
 use clap::Parser;
-use tokio::net::TcpListener;
+use tokio::{io::AsyncWriteExt, net::TcpListener};
 
-use crate::resp::RespValue;
+use crate::resp::{RespHandler, RespValue};
 
 #[derive(Parser, Debug)]
 pub struct Args {
@@ -80,6 +80,16 @@ pub struct Server {
 impl Server {
     pub async fn new() -> Self {
         let config = ServerConfig::new();
+
+        if let ServerRole::Replica { host, port } = config.clone().role {
+            let listener = TcpListener::bind(format!("{}:{}", host, port))
+                .await
+                .unwrap();
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut handler = RespHandler::new(stream);
+            let _ = handler.write_value(RespValue::BulkString(Some("PING".into())));
+        }
+
         let listener = TcpListener::bind(format!("{}:{}", config.host, config.port))
             .await
             .unwrap();
