@@ -27,6 +27,9 @@ pub async fn handle_psync(args: Vec<RespValue>, ctx: &mut Context) -> RespValue 
 
     resp.extend_from_slice(file_resp.as_bytes());
     resp.extend_from_slice(rdb);
+
+    println!("{}", String::from_utf8(resp.clone()).unwrap());
+
     RespValue::Multiple(resp)
 }
 
