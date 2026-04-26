@@ -37,7 +37,6 @@ pub async fn handle_rpush(args: Vec<RespValue>, ctx: &mut Context) -> RespValue 
         }
     };
 
-    let mut state_guard = ctx.state.lock().await;
     let entry = state_guard.store.get_mut(&key);
 
     match entry {
