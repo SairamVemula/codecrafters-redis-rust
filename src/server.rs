@@ -35,6 +35,8 @@ pub struct ServerConfig {
     host: String,
     port: u16,
     role: ServerRole,
+    master_replid: String,
+    master_repl_offset: usize,
 }
 
 impl ServerConfig {
@@ -55,11 +57,18 @@ impl ServerConfig {
             host: "127.0.0.1".into(),
             port: args.port,
             role,
+            master_replid: "8371b4fb1155b71f4a04d3e1bc3e18c4a990aeeb".into(),
+            master_repl_offset: 0,
         }
     }
 
     pub fn info(&self) -> RespValue {
-        RespValue::BulkString(Some(format!("role:{}", self.role.to_string())))
+        RespValue::BulkString(Some(format!(
+            "role:{}\r\nmaster_replid:{}\r\nmaster_repl_offset:{}",
+            self.role.to_string(),
+            self.master_replid,
+            self.master_repl_offset
+        )))
     }
 }
 
