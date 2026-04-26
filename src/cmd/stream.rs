@@ -1,10 +1,11 @@
 use std::collections::VecDeque;
 use tokio::sync::mpsc;
 use crate::resp::RespValue;
+use crate::context::Context;
 use crate::state::SharedState;
 use crate::value::{Stream, StreamId, Value};
 
-pub async fn handle_xadd(args: Vec<RespValue>, state: SharedState) -> RespValue {
+pub async fn handle_xadd(args: Vec<RespValue>, ctx: &mut Context) -> RespValue {
     if args.len() < 4 || args.len() % 2 != 0 {
         return RespValue::Error("ERR wrong number of arguments for XADD".into());
     }
@@ -20,9 +21,9 @@ pub async fn handle_xadd(args: Vec<RespValue>, state: SharedState) -> RespValue 
         i += 2;
     }
 
-    let mut state_guard = state.lock().await;
 
     // Insert into stream
+    let mut state_guard = ctx.state.lock().await;
     let entry_id = match state_guard.store.get_mut(&key) {
         Some((value, _)) => match value {
             Value::Stream(stream) => match stream.xadd(id, entries) {
@@ -68,11 +69,11 @@ pub async fn handle_xadd(args: Vec<RespValue>, state: SharedState) -> RespValue 
     let mut responses = Vec::new();
 
     if let Some((Value::Stream(stream), _)) = state_guard.store.get(&key) {
-        for (last_id, tx) in to_wake {
-            let resp = stream.xread(&last_id.to_string()).unwrap();
-            responses.push((tx, resp));
+            for (last_id, tx) in to_wake {
+                let resp = stream.xread(&last_id.to_string()).unwrap();
+                responses.push((tx, resp));
+            }
         }
-    }
 
     drop(state_guard);
 
@@ -84,7 +85,7 @@ pub async fn handle_xadd(args: Vec<RespValue>, state: SharedState) -> RespValue 
     RespValue::BulkString(Some(entry_id.to_string()))
 }
 
-pub async fn handle_xrange(args: Vec<RespValue>, state: SharedState) -> RespValue {
+pub async fn handle_xrange(args: Vec<RespValue>, ctx: &mut Context) -> RespValue {
     if args.len() < 3 {
         return RespValue::Error("ERR wrong number of arguments for XRANGE".into());
     }
@@ -93,8 +94,9 @@ pub async fn handle_xrange(args: Vec<RespValue>, state: SharedState) -> RespValu
     let start = args[1].to_string();
     let end = args[2].to_string();
 
-    let state_guard = state.lock().await;
 
+
+    let state_guard = ctx.state.lock().await;
     let result = match state_guard.store.get(&key) {
         Some((v, _)) => {
             if let Value::Stream(s) = v {
@@ -112,7 +114,7 @@ pub async fn handle_xrange(args: Vec<RespValue>, state: SharedState) -> RespValu
     }
 }
 
-pub async fn handle_xread(args: Vec<RespValue>, state: SharedState) -> RespValue {
+pub async fn handle_xread(args: Vec<RespValue>, ctx: &mut Context) -> RespValue {
     if args.len() < 3 {
         return RespValue::Error("ERR wrong number of arguments for XREAD".into());
     }
@@ -120,10 +122,10 @@ pub async fn handle_xread(args: Vec<RespValue>, state: SharedState) -> RespValue
     let method = args[0].to_string();
 
     match method.to_lowercase().as_str() {
-        "streams" => handle_xread_streams(args[1..].to_vec(), state, None).await,
+        "streams" => handle_xread_streams(args[1..].to_vec(), ctx, None).await,
         "block" => {
             let ms = args[1].to_string().parse::<u64>().unwrap();
-            handle_xread_streams(args[3..].to_vec(), state, Some(ms)).await
+            handle_xread_streams(args[3..].to_vec(), ctx, Some(ms)).await
         }
         _ => RespValue::Error("ERR unknown command or unsupported XREAD option".into()),
     }
@@ -131,7 +133,7 @@ pub async fn handle_xread(args: Vec<RespValue>, state: SharedState) -> RespValue
 
 async fn handle_xread_streams(
     keys: Vec<RespValue>,
-    state: SharedState,
+    ctx: &mut Context,
     ms: Option<u64>,
 ) -> RespValue {
     let len = keys.len() / 2;
@@ -144,12 +146,12 @@ async fn handle_xread_streams(
     }
 
     {
-        let guard = state.lock().await;
+        let state_guard = ctx.state.lock().await;
 
         for i in 0..parsed.len() {
             let (key, start) = &parsed[i];
             let stream_id = if start == "$" {
-                if let Some((v, _)) = guard.store.get(key) {
+                if let Some((v, _)) = state_guard.store.get(key) {
                     if let Value::Stream(s) = v {
                         if let Some((last_id, _)) = s.entries.last_key_value() {
                             last_id.to_string()
@@ -171,7 +173,7 @@ async fn handle_xread_streams(
         let mut streams = VecDeque::new();
 
         for (key, start) in &parsed {
-            if let Some((v, _)) = guard.store.get(key) {
+            if let Some((v, _)) = state_guard.store.get(key) {
                 if let Value::Stream(s) = v {
                     if let Ok(resp) = s.xread(start) {
                         if !matches!(resp, RespValue::Array(None))
@@ -199,11 +201,11 @@ async fn handle_xread_streams(
     let (tx, mut rx) = mpsc::channel(parsed.len());
 
     {
-        let mut guard = state.lock().await;
+        let mut state_guard = ctx.state.lock().await;
 
         for (key, start) in &parsed {
             let stream_id = StreamId::parse_with_optional_seq(start, 0).unwrap();
-            guard
+            state_guard
                 .stream_waiters
                 .entry(key.clone())
                 .or_default()
@@ -232,5 +234,70 @@ async fn handle_xread_streams(
         RespValue::Array(Some(streams))
     } else {
         RespValue::Array(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::test_helpers::mock_context;
+
+    #[tokio::test]
+    async fn test_xadd_xrange() {
+        let mut ctx = mock_context();
+        let key = RespValue::BulkString(Some("mystream".to_string()));
+        
+        // XADD
+        let args = vec![
+            key.clone(),
+            RespValue::BulkString(Some("0-1".to_string())),
+            RespValue::BulkString(Some("foo".to_string())),
+            RespValue::BulkString(Some("bar".to_string())),
+        ];
+        let res = handle_xadd(args, &mut ctx).await;
+        assert_eq!(res, RespValue::BulkString(Some("0-1".to_string())));
+
+        // XRANGE
+        let args = vec![
+            key.clone(),
+            RespValue::BulkString(Some("0-1".to_string())),
+            RespValue::BulkString(Some("0-1".to_string())),
+        ];
+        let res = handle_xrange(args, &mut ctx).await;
+        match res {
+            RespValue::Array(Some(arr)) => {
+                assert_eq!(arr.len(), 1);
+            }
+            _ => panic!("Expected Array"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_xread_immediate() {
+        let mut ctx = mock_context();
+        let key = RespValue::BulkString(Some("mystream".to_string()));
+        
+        // XADD
+        let args = vec![
+            key.clone(),
+            RespValue::BulkString(Some("0-1".to_string())),
+            RespValue::BulkString(Some("foo".to_string())),
+            RespValue::BulkString(Some("bar".to_string())),
+        ];
+        handle_xadd(args, &mut ctx).await;
+
+        // XREAD
+        let args = vec![
+            RespValue::BulkString(Some("streams".to_string())),
+            key.clone(),
+            RespValue::BulkString(Some("0-0".to_string())),
+        ];
+        let res = handle_xread(args, &mut ctx).await;
+        match res {
+            RespValue::Array(Some(arr)) => {
+                assert_eq!(arr.len(), 1);
+            }
+            _ => panic!("Expected Array"),
+        }
     }
 }

@@ -14,6 +14,7 @@ pub enum RespValue {
     Array(Option<VecDeque<RespValue>>),
     Integer(isize),
     Error(String),
+    Multiple(Vec<u8>),
 }
 
 impl RespValue {
@@ -53,23 +54,58 @@ impl RespValue {
         RespValue::Error(value.into())
     }
 
-    pub fn serialize(&self) -> String {
+    // pub fn serialize(&self) -> String {
+    //     match self {
+    //         RespValue::SimpleString(s) => format!("+{}\r\n", s),
+    //         RespValue::BulkString(Some(s)) => format!("${}\r\n{}\r\n", s.len(), s),
+    //         RespValue::BulkString(None) => format!("$-1\r\n"),
+    //         RespValue::Integer(num) => format!(":{}\r\n", num),
+    //         RespValue::Error(s) => format!("-{}\r\n", s),
+    //         RespValue::Array(Some(arr)) => format!(
+    //             "*{}\r\n{}",
+    //             arr.len(),
+    //             arr.iter()
+    //                 .map(|a| a.serialize())
+    //                 .collect::<Vec<_>>()
+    //                 .join("")
+    //         ),
+    //         RespValue::Array(None) => format!("*-1\r\n"),
+    //         RespValue::Multiple(values) => values
+    //             .iter()
+    //             .map(|v| v.serialize())
+    //             .collect::<Vec<_>>()
+    //             .join(""),
+    //     }
+    // }
+
+    pub fn into_bytes(&self) -> Vec<u8> {
         match self {
-            RespValue::SimpleString(s) => format!("+{}\r\n", s),
-            RespValue::BulkString(Some(s)) => format!("${}\r\n{}\r\n", s.chars().count(), s),
-            RespValue::BulkString(None) => format!("$-1\r\n"),
-            RespValue::Integer(num) => format!(":{}\r\n", num),
-            RespValue::Error(s) => format!("-{}\r\n", s),
-            RespValue::Array(Some(arr)) => format!(
-                "*{}\r\n{}",
-                arr.len(),
-                arr.iter()
-                    .map(|a| a.serialize())
-                    .collect::<Vec<_>>()
-                    .join("")
-            ),
-            RespValue::Array(None) => format!("*-1\r\n"),
-            // _ => panic!("Value serialize failed"),
+            RespValue::SimpleString(s) => format!("+{}\r\n", s).into_bytes(),
+
+            RespValue::BulkString(Some(s)) => format!("${}\r\n{}\r\n", s.len(), s).into_bytes(),
+
+            RespValue::BulkString(None) => b"$-1\r\n".to_vec(),
+
+            RespValue::Integer(num) => format!(":{}\r\n", num).into_bytes(),
+
+            RespValue::Error(s) => format!("-{}\r\n", s).into_bytes(),
+
+            RespValue::Array(Some(arr)) => {
+                let mut result = format!("*{}\r\n", arr.len()).into_bytes();
+                for item in arr {
+                    result.extend(item.into_bytes());
+                }
+                result
+            }
+
+            RespValue::Array(None) => b"*-1\r\n".to_vec(),
+
+            RespValue::Multiple(values) => values
+                .iter()
+                .map(|v| *v)
+                .collect::<Vec<_>>()
+                // .join("")
+                // .into_bytes(),
         }
     }
 
@@ -137,10 +173,8 @@ impl RespHandler {
         Ok(Some(v))
     }
 
-    pub async fn write_value(&mut self, value: RespValue) -> Result<()> {
-        let serialized = value.serialize();
-        // println!("serialized = \"{}\"",serialized);
-        self.stream.write(serialized.as_bytes()).await?;
+    pub async fn write(&mut self, value: RespValue) -> Result<()> {
+        self.stream.write(&value.into_bytes()).await?;
         Ok(())
     }
 }

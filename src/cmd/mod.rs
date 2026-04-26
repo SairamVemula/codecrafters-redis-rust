@@ -4,57 +4,74 @@ pub mod stream;
 pub mod server;
 pub mod key;
 pub mod transaction;
+pub mod command;
+use command::Command;
 
-use crate::{
-    resp::RespValue,
-    state::{ClientState, SharedState},
-    server::ServerConfig,
-};
+use crate::resp::RespValue;
 
-pub async fn execute_command(cmd: String, args: Vec<RespValue>, state: SharedState) -> RespValue {
-    match cmd.to_lowercase().as_str() {
-        "ping" => RespValue::SimpleString("PONG".to_string()),
-        "echo" => args.first().unwrap().clone(),
-        "set" => string::handle_set(args, state.clone()).await,
-        "get" => string::handle_get(args, state.clone()).await,
-        "rpush" => list::handle_rpush(args, state.clone()).await,
-        "lpush" => list::handle_lpush(args, state.clone()).await,
-        "lrange" => list::handle_lrange(args, state.clone()).await,
-        "llen" => list::handle_llen(args, state.clone()).await,
-        "lpop" => list::handle_lpop(args, state.clone()).await,
-        "blpop" => list::handle_blpop(args, state.clone()).await,
-        "type" => key::handle_type(args, state.clone()).await,
-        "xadd" => stream::handle_xadd(args, state.clone()).await,
-        "xrange" => stream::handle_xrange(args, state.clone()).await,
-        "xread" => stream::handle_xread(args, state.clone()).await,
-        "incr" => string::handle_incr(args, state.clone()).await,
-        c => panic!("Cannot handle command {}", c),
+pub async fn execute_command(command: Command, ctx: &mut crate::context::Context) -> RespValue {
+    match command {
+        Command::Ping => RespValue::SimpleString("PONG".to_string()),
+        Command::Echo(arg) => arg,
+        Command::Set(args) => string::handle_set(args, ctx).await,
+        Command::Get(args) => string::handle_get(args, ctx).await,
+        Command::Rpush(args) => list::handle_rpush(args, ctx).await,
+        Command::Lpush(args) => list::handle_lpush(args, ctx).await,
+        Command::Lrange(args) => list::handle_lrange(args, ctx).await,
+        Command::Llen(args) => list::handle_llen(args, ctx).await,
+        Command::Lpop(args) => list::handle_lpop(args, ctx).await,
+        Command::Blpop(args) => list::handle_blpop(args, ctx).await,
+        Command::Type(args) => key::handle_type(args, ctx).await,
+        Command::Xadd(args) => stream::handle_xadd(args, ctx).await,
+        Command::Xrange(args) => stream::handle_xrange(args, ctx).await,
+        Command::Xread(args) => stream::handle_xread(args, ctx).await,
+        Command::Incr(args) => string::handle_incr(args, ctx).await,
+        Command::Unknown(cmd, _) => panic!("Cannot handle command {}", cmd),
+        _ => RespValue::Error("ERR command not supported in execute context".into()),
     }
 }
 
 pub async fn handle_command(
-    config: ServerConfig,
-    cmd: String,
-    args: Vec<RespValue>,
-    client: &mut ClientState,
-    state: SharedState,
+    cmd: Command,
+    ctx: &mut crate::context::Context,
 ) -> RespValue {
-    match cmd.to_lowercase().as_str() {
-        "multi" => transaction::handle_multi(client),
-        "exec" => transaction::handle_exec(client, state.clone()).await,
-        "discard" => transaction::handle_discard(client),
-        "watch" => transaction::handle_watch(args, client, state.clone()).await,
-        "unwatch" => transaction::handle_unwatch(client),
-        "info" => server::handle_info(config, args).await,
-        "replconf" => server::handle_replconf(args).await,
-        "psync" => server::handle_psync(config, args).await,
+    match cmd {
+        Command::Multi => transaction::handle_multi(ctx),
+        Command::Exec => transaction::handle_exec(ctx).await,
+        Command::Discard => transaction::handle_discard(ctx),
+        Command::Watch(args) => transaction::handle_watch(args, ctx).await,
+        Command::Unwatch => transaction::handle_unwatch(ctx),
+        Command::Info(args) => server::handle_info(args, ctx).await,
+        Command::Replconf(args) => server::handle_replconf(args, ctx).await,
+        Command::Psync(args) => server::handle_psync(args, ctx).await,
         _ => {
-            if client.is_multi {
-                client.queue.push_back((cmd, args));
+            if ctx.client.is_multi {
+                ctx.client.queue.push_back(cmd);
                 return RespValue::SimpleString("QUEUED".into());
             }
 
-            execute_command(cmd, args, state).await
+            execute_command(cmd, ctx).await
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::test_helpers::mock_context;
+
+    #[tokio::test]
+    async fn test_ping() {
+        let mut ctx = mock_context();
+        let res = execute_command(Command::Ping, &mut ctx).await;
+        assert_eq!(res, RespValue::SimpleString("PONG".to_string()));
+    }
+
+    #[tokio::test]
+    async fn test_echo() {
+        let mut ctx = mock_context();
+        let arg = RespValue::BulkString(Some("hello".to_string()));
+        let res = execute_command(Command::Echo(arg.clone()), &mut ctx).await;
+        assert_eq!(res, arg);
     }
 }

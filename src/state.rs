@@ -18,6 +18,6 @@ pub type SharedState = Arc<Mutex<AppState>>;
 
 pub struct ClientState {
     pub is_multi: bool,
-    pub queue: VecDeque<(String, Vec<RespValue>)>,
+    pub queue: VecDeque<crate::cmd::command::Command>,
     pub key_watchers: HashMap<String, usize>,
 }

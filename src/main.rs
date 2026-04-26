@@ -14,6 +14,7 @@ use tokio::{
 };
 
 use crate::{
+    context::Context,
     server::{Server, ServerConfig},
     state::{AppState, SharedState, ClientState},
     value::{Stream, StreamId, Value, ValueWithExpiry},
@@ -23,6 +24,7 @@ mod cmd;
 mod resp;
 mod server;
 mod state;
+mod context;
 mod value;
 
 #[tokio::main]
@@ -56,15 +58,20 @@ async fn main() {
     }
 }
 
-async fn handle_connection(config: ServerConfig, mut _stream: TcpStream, state: SharedState) {
-    let mut handler = resp::RespHandler::new(_stream);
+async fn handle_connection(config: ServerConfig, mut stream: TcpStream, state: SharedState) {
+    let mut handler = resp::RespHandler::new(stream);
 
     println!("Starting read loop");
 
-    let mut client = ClientState {
-        is_multi: false,
-        queue: VecDeque::from(vec![]),
-        key_watchers: HashMap::new(),
+    let mut ctx = Context {
+        config,
+        client: ClientState {
+            is_multi: false,
+            queue: VecDeque::from(vec![]),
+            key_watchers: HashMap::new(),
+        },
+        state,
+        
     };
 
     loop {
@@ -73,16 +80,17 @@ async fn handle_connection(config: ServerConfig, mut _stream: TcpStream, state: 
         println!("Got value {:?}", value);
 
         let response = if let Some(v) = value {
-            let (command, args) = extract_command(v).unwrap();
+            let (raw_cmd, args) = extract_command(v).unwrap();
+            let command = cmd::command::Command::from_raw(raw_cmd, args);
 
-            cmd::handle_command(config.clone(), command, args, &mut client, state.clone()).await
+            cmd::handle_command(command, &mut ctx).await
         } else {
             break;
         };
 
         println!("Sending value {:?}", response);
 
-        handler.write_value(response).await.unwrap();
+        handler.write(response).await.unwrap();
     }
 }
 
@@ -228,31 +236,30 @@ mod tests {
         let mut c3 = TcpStream::connect("127.0.0.1:6379").await.unwrap();
 
         // BLPOP apple 0 (client 1)
-        let blpop_cmd = "*3\r\n$5\r\nBLPOP\r\n$5\r\napple\r\n$1\r\n1\r\n";
+        let blpop_cmd = "*3\r\n$5\r\nBLPOP\r\n$5\r\napple\r\n$1\r\n0\r\n";
         send_cmd(&mut c1, blpop_cmd).await;
 
         // Small delay to ensure both are blocked
-        sleep(Duration::from_secs_f64(1.0)).await;
-        let r1 = read_response(&mut c1).await;
+        sleep(Duration::from_millis(100)).await;
 
-        println!("r1 => {:?}", r1);
         // BLPOP apple 0 (client 2)
         send_cmd(&mut c2, blpop_cmd).await;
+        sleep(Duration::from_millis(100)).await;
 
         // RPUSH apple banana (client 3)
         let rpush_cmd = "*3\r\n$5\r\nRPUSH\r\n$5\r\napple\r\n$6\r\nbanana\r\n";
         send_cmd(&mut c3, rpush_cmd).await;
 
         // Read responses
+        let r1 = read_response(&mut c1).await;
         let r2 = read_response(&mut c2).await;
+        println!("r1 => {:?}", r1);
         println!("r2 => {:?}", r2);
-        // assert_eq!(responses, 1, "Only one client should be unblocked");
 
-        let resp = r1.or(r2).unwrap();
+        let resp = r1.clone().unwrap_or_default();
 
         // Expected BLPOP response:
         // *2\r\n$5\r\napple\r\n$6\r\nbanana\r\n
-        assert!(false);
         assert!(
             resp.contains("apple") && resp.contains("banana"),
             "Response should contain key and value"

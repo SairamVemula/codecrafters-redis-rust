@@ -105,12 +105,12 @@ pub async fn handshake(host: &String, port: &u16, listening_port: u16) {
     let mut handler = RespHandler::new(stream);
 
     // 1. PING
-    handler.write_value(cmd(&["PING"])).await.unwrap();
+    handler.write(cmd(&["PING"])).await.unwrap();
     handler.unserialize().await.unwrap();
 
     // 2. REPLCONF listening-port
     handler
-        .write_value(cmd(&[
+        .write(cmd(&[
             "REPLCONF",
             "listening-port",
             listening_port.to_string().as_str(),
@@ -122,14 +122,14 @@ pub async fn handshake(host: &String, port: &u16, listening_port: u16) {
 
     // 3. REPLCONF capa psync2
     handler
-        .write_value(cmd(&["REPLCONF", "capa", "psync2"]))
+        .write(cmd(&["REPLCONF", "capa", "psync2"]))
         .await
         .unwrap();
 
     handler.unserialize().await.unwrap();
 
     handler
-        .write_value(cmd(&["PSYNC", "?", "-1"]))
+        .write(cmd(&["PSYNC", "?", "-1"]))
         .await
         .unwrap();
 
