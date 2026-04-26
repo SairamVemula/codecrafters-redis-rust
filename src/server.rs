@@ -37,11 +37,11 @@ impl ServerRole {
 
 #[derive(Clone, Debug)]
 pub struct ServerConfig {
-    host: String,
-    port: u16,
-    role: ServerRole,
-    master_replid: String,
-    master_repl_offset: usize,
+    pub host: String,
+    pub port: u16,
+    pub role: ServerRole,
+    pub master_replid: String,
+    pub master_repl_offset: usize,
 }
 
 impl ServerConfig {
@@ -127,6 +127,13 @@ pub async fn handshake(host: &String, port: &u16, listening_port: u16) {
         .unwrap();
 
     handler.unserialize().await.unwrap();
+
+    handler
+        .write_value(cmd(&["PSYNC", "?", "-1"]))
+        .await
+        .unwrap();
+
+    handler.unserialize().await.unwrap(); // FULLRESYNC response
 }
 
 fn cmd(parts: &[&str]) -> RespValue {

@@ -1,6 +1,9 @@
 #![allow(unused_imports)]
 use std::{
-    collections::{HashMap, VecDeque}, env::args, sync::Arc, time::{Duration, Instant}
+    collections::{HashMap, VecDeque},
+    env::args,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
 use anyhow::Result;
@@ -188,6 +191,7 @@ async fn handle_command(
         }
         "info" => handle_info(config, args).await,
         "replconf" => handle_replconf(args).await,
+        "psync" => handle_psync(config, args).await,
         _ => {
             if client.is_multi {
                 client.queue.push_back((cmd, args));
@@ -199,7 +203,7 @@ async fn handle_command(
     }
 }
 
-async fn handle_info(config: ServerConfig, args: Vec<RespValue>) -> RespValue{
+async fn handle_info(config: ServerConfig, args: Vec<RespValue>) -> RespValue {
     config.info()
 }
 
@@ -209,8 +213,12 @@ async fn handle_replconf(args: Vec<RespValue>) -> RespValue {
     match key.to_lowercase().as_str() {
         "listening-port" => RespValue::SimpleString("OK".into()),
         "capa" => RespValue::SimpleString("OK".into()),
-        _ => panic!("not implemented")
+        _ => panic!("not implemented"),
     }
+}
+
+async fn handle_psync(config: ServerConfig, args: Vec<RespValue>) -> RespValue {
+    RespValue::SimpleString(format!("FULLRESYNC {}", config.master_replid))
 }
 
 async fn handle_set(args: Vec<RespValue>, state: SharedState) -> RespValue {
