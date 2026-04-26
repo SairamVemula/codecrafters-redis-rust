@@ -98,39 +98,57 @@ impl RespHandler {
 
     pub async fn unserialize(&mut self) -> Result<Option<RespValue>> {
         loop {
-            if let Ok((val, consumed)) = parse_message(&self.buffer) {
-                self.buffer.advance(consumed);
-                return Ok(Some(val));
+            // 1. Try parsing from existing buffer first
+            if !self.buffer.is_empty() {
+                match parse_message(&self.buffer) {
+                    Ok((val, consumed)) => {
+                        self.buffer.advance(consumed);
+                        return Ok(Some(val));
+                    }
+                    Err(e) => {
+                        // If it's not enough data, continue reading
+                        if e.to_string().contains("invalid") {
+                            return Err(e);
+                        }
+                    }
+                }
             }
 
+            // 2. Read more data from socket
             let mut tmp = [0u8; 1024];
             let n = self.stream.read(&mut tmp).await?;
 
             if n == 0 {
-                return Ok(None);
+                return Ok(None); // connection closed
             }
 
             self.buffer.extend_from_slice(&tmp[..n]);
         }
     }
 
+    pub async fn write(&mut self, value: RespValue) -> Result<()> {
+        let serialized = value.serialize();
+        self.stream.write(serialized.as_bytes()).await?;
+        Ok(())
+    }
     pub async fn write_all(&mut self, value: RespValue) -> Result<()> {
         let serialized = value.serialize();
         self.stream.write_all(serialized.as_bytes()).await?;
         Ok(())
     }
 }
-fn parse_message(buf: &BytesMut) -> Result<(RespValue, usize)> {
-    if buf.is_empty() {
+
+fn parse_message(buffer: &BytesMut) -> Result<(RespValue, usize)> {
+    if buffer.is_empty() {
         return Err(anyhow::anyhow!("empty buffer"));
     }
 
-    match buf[0] as char {
-        '+' => parse_simple(buf),
-        '-' => parse_error(buf),
-        ':' => parse_integer(buf),
-        '$' => parse_bulk(buf),
-        '*' => parse_array(buf),
+    match buffer[0] as char {
+        '+' => parse_simple(buffer),
+        '-' => parse_error(buffer),
+        ':' => parse_integer(buffer),
+        '$' => parse_bulk(buffer),
+        '*' => parse_array(buffer),
         _ => Err(anyhow::anyhow!("unknown type")),
     }
 }
@@ -146,65 +164,77 @@ fn read_until_crlf(buf: &[u8]) -> Option<(&[u8], usize)> {
 
 fn parse_simple(buf: &BytesMut) -> Result<(RespValue, usize)> {
     let inner = &buf[1..];
-    let (line, len) = read_until_crlf(inner).ok_or_else(|| anyhow::anyhow!("incomplete"))?;
-    let s = String::from_utf8(line.to_vec())?;
-    Ok((RespValue::SimpleString(s), len + 1))
+    if let Some((line, len)) = read_until_crlf(inner) {
+        let s = String::from_utf8(line.to_vec())?;
+        return Ok((RespValue::SimpleString(s), len + 1));
+    }
+    Err(anyhow::anyhow!("invalid simple string"))
 }
 
 fn parse_error(buf: &BytesMut) -> Result<(RespValue, usize)> {
     let inner = &buf[1..];
-    let (line, len) = read_until_crlf(inner).ok_or_else(|| anyhow::anyhow!("incomplete"))?;
-    let s = String::from_utf8(line.to_vec())?;
-    Ok((RespValue::Error(s), len + 1))
+    if let Some((line, len)) = read_until_crlf(inner) {
+        let s = String::from_utf8(line.to_vec())?;
+        return Ok((RespValue::Error(s), len + 1));
+    }
+    Err(anyhow::anyhow!("invalid error"))
 }
 
 fn parse_integer(buf: &BytesMut) -> Result<(RespValue, usize)> {
     let inner = &buf[1..];
-    let (line, len) = read_until_crlf(inner).ok_or_else(|| anyhow::anyhow!("incomplete"))?;
-    let num = String::from_utf8(line.to_vec())?.parse::<isize>()?;
-    Ok((RespValue::Integer(num), len + 1))
+    if let Some((line, len)) = read_until_crlf(inner) {
+        let num = String::from_utf8(line.to_vec())?.parse::<isize>()?;
+        return Ok((RespValue::Integer(num), len + 1));
+    }
+    Err(anyhow::anyhow!("invalid integer"))
 }
 
 fn parse_bulk(buf: &BytesMut) -> Result<(RespValue, usize)> {
     let inner = &buf[1..];
 
-    let (line, mut idx) = read_until_crlf(inner).ok_or_else(|| anyhow::anyhow!("incomplete"))?;
-    let len = String::from_utf8(line.to_vec())?.parse::<isize>()?;
+    let (len, idx) = if let Some((line, len)) = read_until_crlf(inner) {
+        let n = String::from_utf8(line.to_vec())?.parse::<isize>()?;
+        (n, len + 1)
+    } else {
+        return Err(anyhow::anyhow!("invalid bulk length"));
+    };
 
-    idx += 1; // skip '$'
-
+    // Null bulk string
     if len == -1 {
-        return Ok((RespValue::BulkString(None), idx));
+        return Ok((RespValue::BulkString(None), idx + 1));
     }
 
     let len = len as usize;
     let end = idx + len;
 
     if buf.len() < end + 2 {
-        return Err(anyhow::anyhow!("incomplete"));
+        return Err(anyhow::anyhow!("buffer too small for bulk string"));
     }
 
     let data = String::from_utf8(buf[idx..end].to_vec())?;
+
     Ok((RespValue::BulkString(Some(data)), end + 2))
 }
-
 
 fn parse_array(buf: &BytesMut) -> Result<(RespValue, usize)> {
     let inner = &buf[1..];
 
-    let (line, mut idx) = read_until_crlf(inner).ok_or_else(|| anyhow::anyhow!("incomplete"))?;
-    let count = String::from_utf8(line.to_vec())?.parse::<isize>()?;
+    let (len, mut idx) = if let Some((line, len)) = read_until_crlf(inner) {
+        let n = String::from_utf8(line.to_vec())?.parse::<isize>()?;
+        (n, len + 1)
+    } else {
+        return Err(anyhow::anyhow!("invalid array header"));
+    };
 
-    idx += 1; // skip '*'
-
-    if count == -1 {
-        return Ok((RespValue::Array(None), idx));
+    // Null array
+    if len == -1 {
+        return Ok((RespValue::Array(None), idx + 1));
     }
 
-    let count = count as usize;
+    let len = len as usize;
     let mut arr = VecDeque::new();
 
-    for _ in 0..count {
+    for _ in 0..len {
         let (val, used) = parse_message(&buf[idx..].into())?;
         arr.push_back(val);
         idx += used;
