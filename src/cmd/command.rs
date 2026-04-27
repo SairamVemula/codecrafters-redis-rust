@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use crate::resp::RespValue;
 
 #[derive(Debug, Clone)]
@@ -116,7 +118,7 @@ impl Command {
     }
 
     fn wrap_args(&self, cmd: &str, args: &[RespValue]) -> RespValue {
-        let mut v: std::collections::VecDeque<RespValue> = std::collections::VecDeque::new();
+        let mut v: VecDeque<RespValue> = VecDeque::new();
         v.push_back(RespValue::BulkString(Some(cmd.to_string())));
         for arg in args {
             v.push_back(arg.clone());

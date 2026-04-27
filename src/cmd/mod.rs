@@ -26,7 +26,10 @@ pub async fn execute_command(command: Command, ctx: &mut crate::context::Context
         Command::Xrange(args) => stream::handle_xrange(args, ctx).await,
         Command::Xread(args) => stream::handle_xread(args, ctx).await,
         Command::Incr(args) => string::handle_incr(args, ctx).await,
-        Command::Unknown(cmd, _) => panic!("Cannot handle command {}", cmd),
+        Command::Unknown(cmd, _) => {
+            println!("Cannot handle command {}", cmd);
+            RespValue::SimpleString(cmd)
+        },
         _ => RespValue::Error("ERR command not supported in execute context".into()),
     }
 }

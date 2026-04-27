@@ -205,7 +205,7 @@ fn parse_message(buffer: BytesMut) -> Result<(RespValue, usize)> {
 
 fn parse_simple_message(buffer: BytesMut) -> Result<(RespValue, usize)> {
     if let Some((word, len)) = read_until_crlf(&buffer[1..]) {
-        let string = String::from_utf8(word.to_vec()).unwrap();
+        let string = String::from_utf8(word.to_vec())?;
         return Ok((RespValue::SimpleString(string), len + 1));
     }
     Err(anyhow::anyhow!("Invalid string {:?}", buffer))
@@ -213,7 +213,7 @@ fn parse_simple_message(buffer: BytesMut) -> Result<(RespValue, usize)> {
 
 fn parse_bulk_message(buffer: BytesMut) -> Result<(RespValue, usize)> {
     let (len, next_pointer) = if let Some((word, len)) = read_until_crlf(&buffer[1..]) {
-        let word_length = parse_int(word).unwrap();
+        let word_length = parse_int(word)?;
         (word_length, len + 1)
     } else {
         return Err(anyhow::anyhow!("Invalid string {:?}", buffer));
@@ -222,7 +222,7 @@ fn parse_bulk_message(buffer: BytesMut) -> Result<(RespValue, usize)> {
 
     Ok((
         RespValue::BulkString(Some(
-            String::from_utf8(buffer[next_pointer..end_of_bulk_string].to_vec()).unwrap(),
+            String::from_utf8(buffer[next_pointer..end_of_bulk_string].to_vec())?,
         )),
         end_of_bulk_string + 2,
     ))
@@ -230,7 +230,7 @@ fn parse_bulk_message(buffer: BytesMut) -> Result<(RespValue, usize)> {
 
 fn parse_array_message(buffer: BytesMut) -> Result<(RespValue, usize)> {
     let (len, mut next_pointer) = if let Some((word, len)) = read_until_crlf(&buffer[1..]) {
-        let word_length = parse_int(word).unwrap();
+        let word_length = parse_int(word)?;
         (word_length, len + 1)
     } else {
         return Err(anyhow::anyhow!("Invalid string {:?}", buffer));
@@ -238,7 +238,7 @@ fn parse_array_message(buffer: BytesMut) -> Result<(RespValue, usize)> {
     let mut arr = VecDeque::new();
 
     for _ in 0..len {
-        let (value, len) = parse_bulk_message(BytesMut::from(&buffer[next_pointer..])).unwrap();
+        let (value, len) = parse_bulk_message(BytesMut::from(&buffer[next_pointer..]))?;
         arr.push_back(value);
         next_pointer += len
     }

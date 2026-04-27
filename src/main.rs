@@ -97,6 +97,7 @@ pub async fn handle_connection(config: ServerConfig, stream: TcpStream, state: S
                 if command.is_write() && matches!(ctx.config.role,ServerRole::Master) {
                     let mut state_guard = ctx.state.lock().await;
                     state_guard.replicas.retain(|tx|{
+                        println!("try_send = {:?}",command.clone());
                         let res = tx.try_send(command.clone());
                         res.is_ok() || !matches!(res, Err(TrySendError::Closed(_)))
                     });
@@ -123,13 +124,13 @@ pub async fn handle_connection(config: ServerConfig, stream: TcpStream, state: S
     }
 }
 
-
 fn extract_command(value: RespValue) -> Result<(String, Vec<RespValue>)> {
     match value {
         RespValue::Array(Some(a)) => Ok((
             unpack_bulk_str(a.front().unwrap().clone())?,
             a.into_iter().skip(1).collect(),
         )),
+        RespValue::SimpleString(cmd) => Ok((cmd, vec![])),
         _ => Err(anyhow::anyhow!("Unexpected command format")),
     }
 }
