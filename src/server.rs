@@ -157,10 +157,11 @@ pub async fn handshake(host: &String, port: &u16, listening_port: u16) -> Result
             "-1".to_string(),
         ]))
         .await?;
-    // let _fullresync = handler.unserialize().await?;
-
+    let _fullresync = handler.unserialize().await?;
+    println!("_fullresync ={:?}", _fullresync);
     // 5. Read RDB file
-    // let _rdb = handler.unserialize().await.unwrap();
+    let _rdb = handler.read_rdb().await?;
+    println!("_rdb ={:?}", _rdb);
 
     Ok(handler)
 }
