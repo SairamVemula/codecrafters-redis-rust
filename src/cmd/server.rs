@@ -12,6 +12,15 @@ pub async fn handle_replconf(args: Vec<RespValue>, ctx: &mut Context) -> RespVal
     match key.to_lowercase().as_str() {
         "listening-port" => RespValue::SimpleString("OK".into()),
         "capa" => RespValue::SimpleString("OK".into()),
+        "getack" => RespValue::Array(Some(
+            vec![
+                RespValue::BulkString(Some("REPLCONF".into())),
+                RespValue::BulkString(Some("ACK".into())),
+                RespValue::BulkString(Some(ctx.config.master_repl_offset.to_string())),
+            ]
+            .into_iter()
+            .collect(),
+        )),
         _ => panic!("not implemented"),
     }
 }

@@ -160,13 +160,17 @@ impl RespHandler {
         }
     }
 
-    pub async fn unserialize(&mut self) -> Result<Option<RespValue>> {
+    pub fn into_inner(self) -> (TcpStream, BytesMut) {
+        (self.stream, self.buffer)
+    }
+
+    pub async fn unserialize(&mut self) -> Result<Option<(RespValue, usize)>> {
         loop {
             if !self.buffer.is_empty() {
                 match parse_message(self.buffer.clone()) {
                     Ok((v, len)) => {
                         self.buffer.advance(len);
-                        return Ok(Some(v));
+                        return Ok(Some((v, len)));
                     }
                     Err(_) => {
                         // Not enough data or invalid format, continue to read

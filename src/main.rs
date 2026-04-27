@@ -49,7 +49,8 @@ async fn main() {
         match stream {
             Ok((_stream, _)) => {
                 println!("accepted new connection");
-                tokio::spawn(async move { handle_connection(config, _stream, store).await });
+                let handler = resp::RespHandler::new(_stream);
+                tokio::spawn(async move { handle_connection(config, handler, store).await });
             }
             Err(e) => {
                 println!("error: {}", e);
@@ -58,19 +59,21 @@ async fn main() {
     }
 }
 
-pub async fn handle_connection(config: ServerConfig, stream: TcpStream, state: SharedState) {
-    let mut handler = resp::RespHandler::new(stream);
-
+pub async fn handle_connection(
+    config: ServerConfig,
+    mut handler: resp::RespHandler,
+    state: SharedState,
+) {
     println!("Starting read loop");
 
     let mut ctx = Context {
-        config,
+        config: config.clone(),
         client: ClientState {
             is_multi: false,
             queue: VecDeque::from(vec![]),
             key_watchers: HashMap::new(),
         },
-        state,
+        state
     };
 
     let mut is_replica = false;
@@ -79,49 +82,45 @@ pub async fn handle_connection(config: ServerConfig, stream: TcpStream, state: S
     loop {
         tokio::select! {
             value_res = handler.unserialize() => {
-                let value = match value_res {
-                    Ok(v) => v,
+                let (value, len) = match value_res {
+                    Ok(Some((v, l))) => (v, l),
+                    Ok(None) => break,
                     Err(e) => {
                         println!("Error reading from client: {}", e);
                         break;
                     }
                 };
 
-                println!("Got value {:?}", value);
+                println!("Got value {:?} (len: {})", value, len);
 
-                if let Some(v) = value {
-                    let (raw_cmd, args) = extract_command(v).unwrap();
-                    let command = Command::from_raw(raw_cmd.clone(), args);
+                let (raw_cmd, args) = extract_command(value).unwrap();
+                let command = Command::from_raw(raw_cmd.clone(), args);
 
-                    if matches!(command, Command::Unknown(_, _)) {
-                        println!("Unkown cmd continue");
-                        continue;
-                    }
+                if matches!(command, Command::Unknown(_, _)) {
+                    println!("Unkown cmd continue");
+                    continue;
+                }
 
-                    let response = cmd::handle_command(command.clone(), &mut ctx).await;
+                let response = cmd::handle_command(command.clone(), &mut ctx).await;
 
-                    // Propagate write commands if we are master
-                    if command.is_write() && matches!(ctx.config.role, ServerRole::Master) {
-                        let mut state_guard = ctx.state.lock().await;
-                        // Filter out closed channels
-                        state_guard.replicas.retain(|tx| {
-                            let res = tx.try_send(command.clone());
-                            res.is_ok() || !matches!(res, Err(TrySendError::Closed(_)))
-                        });
-                    }
+                // Propagate write commands if we are master
+                if command.is_write() && matches!(ctx.config.role, ServerRole::Master) {
+                    let mut state_guard = ctx.state.lock().await;
+                    // Filter out closed channels
+                    state_guard.replicas.retain(|tx| {
+                        let res = tx.try_send(command.clone());
+                        res.is_ok() || !matches!(res, Err(TrySendError::Closed(_)))
+                    });
+                }
 
-                    // Handle PSYNC - register this connection as a replica
-                    if matches!(command, Command::Psync(_)) {
-                        is_replica = true;
-                        let mut state_guard = ctx.state.lock().await;
-                        state_guard.replicas.push(tx.clone());
-                    }
-
+                // Handle PSYNC - register this connection as a replica
+                if matches!(command, Command::Psync(_)) {
+                    is_replica = true;
+                    let mut state_guard = ctx.state.lock().await;
+                    state_guard.replicas.push(tx.clone());
+                }
                     println!("Sending value {:?}", response);
                     handler.write(response).await.unwrap();
-                } else {
-                    break;
-                }
             }
             Some(prop_cmd) = rx.recv(), if is_replica => {
                 println!("Propagating command to replica: {:?}", prop_cmd);
@@ -134,12 +133,15 @@ pub async fn handle_connection(config: ServerConfig, stream: TcpStream, state: S
 
 fn extract_command(value: RespValue) -> Result<(String, Vec<RespValue>)> {
     match value {
-        RespValue::Array(Some(a)) => Ok((
-            unpack_bulk_str(a.front().unwrap().clone())?,
-            a.into_iter().skip(1).collect(),
-        )),
+        RespValue::Array(Some(mut a)) => {
+            let cmd = a
+                .pop_front()
+                .ok_or_else(|| anyhow::anyhow!("Empty command array"))?;
+            Ok((unpack_bulk_str(cmd)?, a.into_iter().collect()))
+        }
         RespValue::SimpleString(cmd) => Ok((cmd, vec![])),
-        _ => Err(anyhow::anyhow!("Unexpected command format")),
+        RespValue::BulkString(Some(cmd)) => Ok((cmd, vec![])),
+        _ => Err(anyhow::anyhow!("Unexpected command format {:?}", value)),
     }
 }
 
@@ -303,5 +305,76 @@ mod tests {
             resp.contains("apple") && resp.contains("banana"),
             "Response should contain key and value"
         );
+    }
+
+    #[tokio::test]
+    async fn test_replica_offset_and_getack() {
+        use crate::resp::{RespHandler, RespValue};
+        use crate::server::{ServerConfig, ServerRole};
+        use crate::state::AppState;
+        use tokio::net::{TcpListener, TcpStream};
+        use tokio::time::{Duration, sleep};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let config = ServerConfig {
+            host: "127.0.0.1".into(),
+            port: addr.port(),
+            role: ServerRole::Replica {
+                host: "127.0.0.1".into(),
+                port: 6379,
+            },
+            master_replid: "abc".into(),
+            master_repl_offset: 0,
+        };
+
+        let state = AppState::new();
+        let state_clone = state.clone();
+        let config_clone = config.clone();
+
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let handler = RespHandler::new(stream);
+            handle_connection(config_clone, handler, state_clone).await;
+        });
+
+        let master_stream = TcpStream::connect(addr).await.unwrap();
+        let mut master_handler = RespHandler::new(master_stream);
+
+        // Send a command
+        let set_cmd = RespValue::new_array(vec![
+            "SET".to_string(),
+            "foo".to_string(),
+            "bar".to_string(),
+        ]);
+        let set_len = set_cmd.into_bytes().len();
+        master_handler.write(set_cmd).await.unwrap();
+
+        // Replica should not respond to SET
+        // Wait a bit
+        sleep(Duration::from_millis(100)).await;
+
+        // Send GETACK
+        let getack_cmd = RespValue::new_array(vec![
+            "REPLCONF".to_string(),
+            "GETACK".to_string(),
+            "*".to_string(),
+        ]);
+        master_handler.write(getack_cmd).await.unwrap();
+
+        // Replica SHOULD respond to GETACK with its offset
+        // Offset should be set_len
+        let (response, _) = master_handler.unserialize().await.unwrap().unwrap();
+
+        match response {
+            RespValue::Array(Some(arr)) => {
+                assert_eq!(arr.len(), 3);
+                assert_eq!(arr[0].to_string(), "REPLCONF");
+                assert_eq!(arr[1].to_string(), "ACK");
+                assert_eq!(arr[2].to_string(), set_len.to_string());
+            }
+            _ => panic!("Expected array response, got {:?}", response),
+        }
     }
 }
