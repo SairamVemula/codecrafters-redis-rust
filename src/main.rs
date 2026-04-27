@@ -10,21 +10,26 @@ use anyhow::Result;
 use resp::RespValue;
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{Mutex, MutexGuard, mpsc, oneshot},
+    sync::{
+        Mutex, MutexGuard,
+        mpsc::{self, error::TrySendError},
+        oneshot,
+    },
 };
 
 use crate::{
+    cmd::command::Command,
     context::Context,
-    server::{Server, ServerConfig},
-    state::{AppState, SharedState, ClientState},
+    server::{Server, ServerConfig, ServerRole},
+    state::{AppState, ClientState, SharedState},
     value::{Stream, StreamId, Value, ValueWithExpiry},
 };
 
 mod cmd;
+mod context;
 mod resp;
 mod server;
 mod state;
-mod context;
 mod value;
 
 #[tokio::main]
@@ -40,6 +45,7 @@ async fn main() {
         waiters: HashMap::new(),
         stream_waiters: HashMap::new(),
         key_versions: HashMap::new(),
+        replicas: Vec::new(),
     }));
 
     loop {
@@ -58,7 +64,7 @@ async fn main() {
     }
 }
 
-async fn handle_connection(config: ServerConfig, mut stream: TcpStream, state: SharedState) {
+async fn handle_connection(config: ServerConfig, stream: TcpStream, state: SharedState) {
     let mut handler = resp::RespHandler::new(stream);
 
     println!("Starting read loop");
@@ -71,26 +77,55 @@ async fn handle_connection(config: ServerConfig, mut stream: TcpStream, state: S
             key_watchers: HashMap::new(),
         },
         state,
-        
     };
 
+    let mut is_replica = false;
+    let (tx, mut rx) = mpsc::channel(100);
+
     loop {
-        let value = handler.unserialize().await.unwrap();
+        tokio::select! {
+        value_res = handler.unserialize() => {
+            let value = match value_res {
+                Ok(v) => v,
+                Err(e) => {
+                    println!("Error reading from client: {}", e);
+                    break;
+                }
+            };
 
-        println!("Got value {:?}", value);
+            println!("Got value {:?}", value);
 
-        let response = if let Some(v) = value {
-            let (raw_cmd, args) = extract_command(v).unwrap();
-            let command = cmd::command::Command::from_raw(raw_cmd, args);
+            if let Some(v) = value {
+                let (raw_cmd, args) = extract_command(v).unwrap();
+                let command = Command::from_raw(raw_cmd, args);
+                let response = cmd::handle_command(command.clone(), &mut ctx).await;
 
-            cmd::handle_command(command, &mut ctx).await
-        } else {
-            break;
-        };
+                if command.is_write() && matches!(ctx.config.role,ServerRole::Master) {
+                    let mut state_guard = ctx.state.lock().await;
+                    state_guard.replicas.retain(|tx|{
+                        let res = tx.try_send(command.clone());
+                        res.is_ok() || !matches!(res, Err(TrySendError::Closed(_)))
+                    });
+                }
 
-        println!("Sending value {:?}", response);
+                if matches!(command,Command::Psync(_)) {
+                    is_replica = true;
+                    let mut state_guard = ctx.state.lock().await;
+                    state_guard.replicas.push(tx.clone());
+                }
 
-        handler.write(response).await.unwrap();
+                println!("Sending value {:?}", response);
+                handler.write(response).await.unwrap();
+
+                    } else {
+                        break;
+                    };
+                }
+        Some(prop_cmd) = rx.recv(), if is_replica => {
+            println!("Propagating command to replica: {:?}", prop_cmd);
+            handler.write(prop_cmd.to_resp()).await.unwrap();
+        }
+        }
     }
 }
 

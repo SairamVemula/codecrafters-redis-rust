@@ -35,6 +35,7 @@ pub mod test_helpers {
                 waiters: HashMap::new(),
                 stream_waiters: HashMap::new(),
                 key_versions: HashMap::new(),
+                replicas: Vec::new(),
             })),
         }
     }

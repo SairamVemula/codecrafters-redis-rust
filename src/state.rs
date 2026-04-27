@@ -12,6 +12,7 @@ pub struct AppState {
     pub waiters: HashMap<String, VecDeque<Waiter>>,
     pub stream_waiters: HashMap<String, Vec<(StreamId, StreamWaiter)>>,
     pub key_versions: HashMap<String, usize>,
+    pub replicas: Vec<mpsc::Sender<crate::cmd::command::Command>>,
 }
 
 pub type SharedState = Arc<Mutex<AppState>>;

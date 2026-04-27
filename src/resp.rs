@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
-use anyhow::{Ok, Result};
-use bytes::BytesMut;
+use anyhow::Result;
+use bytes::{BytesMut,Buf};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -153,24 +153,39 @@ impl RespValue {
 
 pub struct RespHandler {
     stream: TcpStream,
+    buffer: BytesMut,
 }
 
 impl RespHandler {
     pub fn new(stream: TcpStream) -> Self {
-        RespHandler { stream }
+        RespHandler {
+            stream,
+            buffer: BytesMut::with_capacity(1024),
+        }
     }
 
     pub async fn unserialize(&mut self) -> Result<Option<RespValue>> {
-        let mut buf = BytesMut::with_capacity(512);
-        let bytes_read = self.stream.read_buf(&mut buf).await.unwrap();
+        loop {
+            if !self.buffer.is_empty() {
+                match parse_message(self.buffer.clone()) {
+                    Ok((v, len)) => {
+                        self.buffer.advance(len);
+                        return Ok(Some(v));
+                    }
+                    Err(_) => {
+                        // Not enough data or invalid format, continue to read
+                    }
+                }
+            }
 
-        if bytes_read == 0 {
-            return Ok(None);
+            if self.stream.read_buf(&mut self.buffer).await? == 0 {
+                if self.buffer.is_empty() {
+                    return Ok(None);
+                } else {
+                    return Err(anyhow::anyhow!("Connection closed with partial message"));
+                }
+            }
         }
-
-        let (v, _) = parse_message(buf.split()).unwrap();
-
-        Ok(Some(v))
     }
 
     pub async fn write(&mut self, value: RespValue) -> Result<()> {
