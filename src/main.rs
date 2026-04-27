@@ -38,8 +38,11 @@ async fn main() {
     println!("Logs from your program will appear here!");
     // Uncomment the code below to pass the first stage
     //
-    let Server { config, listener, state } = Server::new().await;
-
+    let Server {
+        config,
+        listener,
+        state,
+    } = Server::new().await;
 
     loop {
         let stream = listener.accept().await;
@@ -49,7 +52,7 @@ async fn main() {
             Ok((_stream, _)) => {
                 println!("accepted new connection");
                 let handler = resp::RespHandler::new(_stream);
-                tokio::spawn(async move { handle_connection(config, handler, state).await });
+                tokio::spawn(async move { handle_connection(config, handler, state, false).await });
             }
             Err(e) => {
                 println!("error: {}", e);
@@ -62,6 +65,7 @@ pub async fn handle_connection(
     config: ServerConfig,
     mut handler: resp::RespHandler,
     state: SharedState,
+    is_repl_conn: bool,
 ) {
     println!("Starting read loop");
 
@@ -72,7 +76,8 @@ pub async fn handle_connection(
             queue: VecDeque::from(vec![]),
             key_watchers: HashMap::new(),
         },
-        state
+        state,
+        is_repl_conn,
     };
 
     let mut is_replica = false;
@@ -93,7 +98,7 @@ pub async fn handle_connection(
                 println!("Got value {:?} (len: {})", value, len);
 
                 let (raw_cmd, args) = extract_command(value).unwrap();
-                let command = Command::from_raw(raw_cmd.clone(), args);
+                let command = Command::from_raw(raw_cmd.clone(), args.clone());
 
                 if matches!(command, Command::Unknown(_, _)) {
                     println!("Unkown cmd continue");
@@ -118,6 +123,17 @@ pub async fn handle_connection(
                     let mut state_guard = ctx.state.lock().await;
                     state_guard.replicas.push(tx.clone());
                 }
+
+                // CONTINUE of is_repl_conn
+                if is_repl_conn {
+                    ctx.config.master_repl_offset += command.to_resp().len();
+                    if !matches!(command, Command::Replconf(_)){
+                        continue;
+                    } else if  !args[0].to_string().to_lowercase().contains("getack") {
+                        continue;
+                    }
+                }
+
                     println!("Sending value {:?}", response);
                     handler.write(response).await.unwrap();
             }
@@ -335,7 +351,7 @@ mod tests {
         tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
             let handler = RespHandler::new(stream);
-            handle_connection(config_clone, handler, state_clone).await;
+            handle_connection(config_clone, handler, state_clone, false).await;
         });
 
         let master_stream = TcpStream::connect(addr).await.unwrap();

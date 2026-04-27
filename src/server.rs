@@ -99,7 +99,7 @@ impl Server {
                 Ok(handler) => {
                     let state = state.clone();
                     let config = config.clone();
-                    tokio::spawn(async move { handle_connection(config, handler, state).await });
+                    tokio::spawn(async move { handle_connection(config, handler, state, true).await });
                 }
                 Err(e) => {
                     println!("{:?}", e);
@@ -158,10 +158,10 @@ pub async fn handshake(host: &String, port: &u16, listening_port: u16) -> Result
         ]))
         .await?;
     let _fullresync = handler.unserialize().await?;
-    println!("_fullresync ={:?}", _fullresync);
+    // println!("_fullresync ={:?}", _fullresync);
     // 5. Read RDB file
     let _rdb = handler.read_rdb().await?;
-    println!("_rdb ={:?}", _rdb);
+    // println!("_rdb ={:?}", _rdb);
 
     Ok(handler)
 }

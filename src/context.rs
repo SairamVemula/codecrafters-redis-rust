@@ -5,6 +5,7 @@ pub struct Context {
     pub config: ServerConfig,
     pub client: ClientState,
     pub state: SharedState,
+    pub is_repl_conn: bool
 }
 
 #[cfg(test)]
@@ -37,6 +38,7 @@ pub mod test_helpers {
                 key_versions: HashMap::new(),
                 replicas: Vec::new(),
             })),
+            is_repl_conn: false
         }
     }
 }

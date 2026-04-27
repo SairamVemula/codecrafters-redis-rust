@@ -105,6 +105,10 @@ impl RespValue {
         }
     }
 
+    pub fn len(&self) -> usize {
+        self.into_bytes().len()
+    }
+
     // pub fn value(&self) -> Vec<String> {
     //     match self {
     //         RespValue::SimpleString(s) => vec![s.clone()],
