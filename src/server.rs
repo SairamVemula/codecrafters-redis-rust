@@ -151,7 +151,7 @@ pub async fn handshake(host: &String, port: &u16, listening_port: u16) -> RespHa
     let _fullresync = handler.unserialize().await.unwrap();
 
     // 5. Read RDB file
-    let _rdb = handler.unserialize().await.unwrap();
+    // let _rdb = handler.unserialize().await.unwrap();
 
     handler
 }
