@@ -6,7 +6,11 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
-use crate::resp::{RespHandler, RespValue};
+use crate::{
+    handle_connection,
+    resp::{RespHandler, RespValue},
+    state::AppState,
+};
 
 #[derive(Parser, Debug)]
 pub struct Args {
@@ -87,7 +91,9 @@ impl Server {
         let config = ServerConfig::new();
         // println!("config = {:?}", config);
         if let ServerRole::Replica { host, port } = config.clone().role {
-            handshake(&host, &port, config.port).await
+            let stream = handshake(&host, &port, config.port).await;
+            let state = AppState::new();
+            handle_connection(config.clone(), stream, state).await;
         }
 
         let listener = TcpListener::bind(format!("{}:{}", config.host, config.port))
@@ -97,50 +103,36 @@ impl Server {
         Self { config, listener }
     }
 }
-pub async fn handshake(host: &String, port: &u16, listening_port: u16) {
-    let stream = TcpStream::connect(format!("{}:{}", host, port))
+pub async fn handshake(host: &String, port: &u16, listening_port: u16) -> TcpStream {
+    let mut stream = TcpStream::connect(format!("{}:{}", host, port))
         .await
         .unwrap();
 
-    let mut handler = RespHandler::new(stream);
-
     // 1. PING
-    handler.write(cmd(&["PING"])).await.unwrap();
-    handler.unserialize().await.unwrap();
+    stream.write(&cmd(&["PING"])).await;
 
     // 2. REPLCONF listening-port
-    handler
-        .write(cmd(&[
+    stream
+        .write(&cmd(&[
             "REPLCONF",
             "listening-port",
             listening_port.to_string().as_str(),
         ]))
-        .await
-        .unwrap();
-
-    handler.unserialize().await.unwrap();
+        .await;
 
     // 3. REPLCONF capa psync2
-    handler
-        .write(cmd(&["REPLCONF", "capa", "psync2"]))
-        .await
-        .unwrap();
+    stream.write(&cmd(&["REPLCONF", "capa", "psync2"])).await;
 
-    handler.unserialize().await.unwrap();
-
-    handler
-        .write(cmd(&["PSYNC", "?", "-1"]))
-        .await
-        .unwrap();
-
-    handler.unserialize().await.unwrap(); // FULLRESYNC response
+    stream.write(&cmd(&["PSYNC", "?", "-1"])).await;
+    return stream;
 }
 
-fn cmd(parts: &[&str]) -> RespValue {
+fn cmd(parts: &[&str]) -> Vec<u8> {
     RespValue::Array(Some(
         parts
             .iter()
             .map(|s| RespValue::BulkString(Some((*s).to_string())))
             .collect(),
     ))
+    .into_bytes()
 }

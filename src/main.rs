@@ -40,13 +40,7 @@ async fn main() {
     //
     let Server { config, listener } = Server::new().await;
 
-    let store: SharedState = Arc::new(Mutex::new(AppState {
-        store: HashMap::new(),
-        waiters: HashMap::new(),
-        stream_waiters: HashMap::new(),
-        key_versions: HashMap::new(),
-        replicas: Vec::new(),
-    }));
+    let store = AppState::new();
 
     loop {
         let stream = listener.accept().await;
@@ -64,7 +58,7 @@ async fn main() {
     }
 }
 
-async fn handle_connection(config: ServerConfig, stream: TcpStream, state: SharedState) {
+pub async fn handle_connection(config: ServerConfig, stream: TcpStream, state: SharedState) {
     let mut handler = resp::RespHandler::new(stream);
 
     println!("Starting read loop");
@@ -128,6 +122,7 @@ async fn handle_connection(config: ServerConfig, stream: TcpStream, state: Share
         }
     }
 }
+
 
 fn extract_command(value: RespValue) -> Result<(String, Vec<RespValue>)> {
     match value {
