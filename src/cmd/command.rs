@@ -61,7 +61,7 @@ impl Command {
             "info" => Command::Info(args),
             "replconf" => Command::Replconf(args),
             "psync" => Command::Psync(args),
-            "wait" => Command::Psync(args),
+            "wait" => Command::Wait(args),
             _ => Command::Unknown(cmd, args),
         }
     }

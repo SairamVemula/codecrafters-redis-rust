@@ -41,6 +41,8 @@ pub async fn handle_psync(args: Vec<RespValue>, ctx: &mut Context) -> RespValue 
 }
 
 pub async fn handle_wait(args: Vec<RespValue>, ctx: &mut Context) -> RespValue {
+    let replica_count = args[0].to_string().parse::<isize>().unwrap();
+    let timeout = args[1].to_string().parse::<usize>().unwrap();
     let state_guard = ctx.state.lock().await;
     RespValue::new_integer(state_guard.replicas.len() as isize)
 }
