@@ -44,6 +44,7 @@ pub async fn handle_command(cmd: Command, ctx: &mut crate::context::Context) -> 
         Command::Info(args) => server::handle_info(args, ctx).await,
         Command::Replconf(args) => server::handle_replconf(args, ctx).await,
         Command::Psync(args) => server::handle_psync(args, ctx).await,
+        Command::Wait(args) => server::handle_wait(args, ctx).await,
         _ => {
             if ctx.client.is_multi {
                 ctx.client.queue.push_back(cmd);

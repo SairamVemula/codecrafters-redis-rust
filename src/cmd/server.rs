@@ -40,6 +40,11 @@ pub async fn handle_psync(args: Vec<RespValue>, ctx: &mut Context) -> RespValue 
     RespValue::Multiple(resp)
 }
 
+pub async fn handle_wait(args: Vec<RespValue>, ctx: &mut Context) -> RespValue {
+    let state_guard = ctx.state.lock().await;
+    RespValue::new_integer(state_guard.replicas.len() as isize)
+}
+
 pub fn hex_decode(input: &str) -> Result<Vec<u8>, String> {
     let bytes = input.as_bytes();
 
