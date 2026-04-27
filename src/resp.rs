@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use anyhow::Result;
-use bytes::{BytesMut,Buf};
+use bytes::{Buf, BytesMut};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -100,12 +100,8 @@ impl RespValue {
 
             RespValue::Array(None) => b"*-1\r\n".to_vec(),
 
-            RespValue::Multiple(values) => values
-                .iter()
-                .map(|v| *v)
-                .collect::<Vec<_>>()
-                // .join("")
-                // .into_bytes(),
+            RespValue::Multiple(values) => values.iter().map(|v| *v).collect::<Vec<_>>(), // .join("")
+                                                                                          // .into_bytes(),
         }
     }
 
@@ -221,9 +217,9 @@ fn parse_bulk_message(buffer: BytesMut) -> Result<(RespValue, usize)> {
     let end_of_bulk_string = next_pointer + len as usize;
 
     Ok((
-        RespValue::BulkString(Some(
-            String::from_utf8(buffer[next_pointer..end_of_bulk_string].to_vec())?,
-        )),
+        RespValue::BulkString(Some(String::from_utf8(
+            buffer[next_pointer..end_of_bulk_string].to_vec(),
+        )?)),
         end_of_bulk_string + 2,
     ))
 }

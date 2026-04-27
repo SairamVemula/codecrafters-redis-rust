@@ -78,48 +78,56 @@ pub async fn handle_connection(config: ServerConfig, stream: TcpStream, state: S
 
     loop {
         tokio::select! {
-        value_res = handler.unserialize() => {
-            let value = match value_res {
-                Ok(v) => v,
-                Err(e) => {
-                    println!("Error reading from client: {}", e);
+            value_res = handler.unserialize() => {
+                let value = match value_res {
+                    Ok(v) => v,
+                    Err(e) => {
+                        println!("Error reading from client: {}", e);
+                        break;
+                    }
+                };
+
+                println!("Got value {:?}", value);
+
+                if let Some(v) = value {
+                    let (raw_cmd, args) = extract_command(v).unwrap();
+                    let command = Command::from_raw(raw_cmd.clone(), args);
+
+                    if matches!(command, Command::Unknown(_, _)) {
+                        println!("Unkown cmd continue");
+                        continue;
+                    }
+
+                    let response = cmd::handle_command(command.clone(), &mut ctx).await;
+
+                    // Propagate write commands if we are master
+                    if command.is_write() && matches!(ctx.config.role, ServerRole::Master) {
+                        let mut state_guard = ctx.state.lock().await;
+                        // Filter out closed channels
+                        state_guard.replicas.retain(|tx| {
+                            let res = tx.try_send(command.clone());
+                            res.is_ok() || !matches!(res, Err(TrySendError::Closed(_)))
+                        });
+                    }
+
+                    // Handle PSYNC - register this connection as a replica
+                    if matches!(command, Command::Psync(_)) {
+                        is_replica = true;
+                        let mut state_guard = ctx.state.lock().await;
+                        state_guard.replicas.push(tx.clone());
+                    }
+
+                    println!("Sending value {:?}", response);
+                    handler.write(response).await.unwrap();
+                } else {
                     break;
                 }
-            };
-
-            println!("Got value {:?}", value);
-
-            if let Some(v) = value {
-                let (raw_cmd, args) = extract_command(v).unwrap();
-                let command = Command::from_raw(raw_cmd, args);
-                let response = cmd::handle_command(command.clone(), &mut ctx).await;
-
-                if command.is_write() && matches!(ctx.config.role,ServerRole::Master) {
-                    let mut state_guard = ctx.state.lock().await;
-                    state_guard.replicas.retain(|tx|{
-                        println!("try_send = {:?}",command.clone());
-                        let res = tx.try_send(command.clone());
-                        res.is_ok() || !matches!(res, Err(TrySendError::Closed(_)))
-                    });
-                }
-
-                if matches!(command,Command::Psync(_)) {
-                    is_replica = true;
-                    let mut state_guard = ctx.state.lock().await;
-                    state_guard.replicas.push(tx.clone());
-                }
-
-                println!("Sending value {:?}", response);
-                handler.write(response).await.unwrap();
-
-                    } else {
-                        break;
-                    };
-                }
-        Some(prop_cmd) = rx.recv(), if is_replica => {
-            println!("Propagating command to replica: {:?}", prop_cmd);
-            handler.write(prop_cmd.to_resp()).await.unwrap();
-        }
+            }
+            Some(prop_cmd) = rx.recv(), if is_replica => {
+                println!("Propagating command to replica: {:?}", prop_cmd);
+                let result = handler.write(prop_cmd.to_resp()).await;
+                println!("Propagating command to replica's response : {:?}", result);
+            }
         }
     }
 }

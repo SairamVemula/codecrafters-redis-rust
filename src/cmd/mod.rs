@@ -1,10 +1,10 @@
-pub mod string;
-pub mod list;
-pub mod stream;
-pub mod server;
-pub mod key;
-pub mod transaction;
 pub mod command;
+pub mod key;
+pub mod list;
+pub mod server;
+pub mod stream;
+pub mod string;
+pub mod transaction;
 use command::Command;
 
 use crate::resp::RespValue;
@@ -29,15 +29,12 @@ pub async fn execute_command(command: Command, ctx: &mut crate::context::Context
         Command::Unknown(cmd, _) => {
             println!("Cannot handle command {}", cmd);
             RespValue::SimpleString(cmd)
-        },
+        }
         _ => RespValue::Error("ERR command not supported in execute context".into()),
     }
 }
 
-pub async fn handle_command(
-    cmd: Command,
-    ctx: &mut crate::context::Context,
-) -> RespValue {
+pub async fn handle_command(cmd: Command, ctx: &mut crate::context::Context) -> RespValue {
     match cmd {
         Command::Multi => transaction::handle_multi(ctx),
         Command::Exec => transaction::handle_exec(ctx).await,

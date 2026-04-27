@@ -109,10 +109,10 @@ pub async fn handshake(host: &String, port: &u16, listening_port: u16) -> TcpStr
         .unwrap();
 
     // 1. PING
-    stream.write(&cmd(&["PING"])).await;
+    let _ = stream.write(&cmd(&["PING"])).await;
 
     // 2. REPLCONF listening-port
-    stream
+    let _ = stream
         .write(&cmd(&[
             "REPLCONF",
             "listening-port",
@@ -121,9 +121,9 @@ pub async fn handshake(host: &String, port: &u16, listening_port: u16) -> TcpStr
         .await;
 
     // 3. REPLCONF capa psync2
-    stream.write(&cmd(&["REPLCONF", "capa", "psync2"])).await;
+    let _ = stream.write(&cmd(&["REPLCONF", "capa", "psync2"])).await;
 
-    stream.write(&cmd(&["PSYNC", "?", "-1"])).await;
+    let _ = stream.write(&cmd(&["PSYNC", "?", "-1"])).await;
     return stream;
 }
 

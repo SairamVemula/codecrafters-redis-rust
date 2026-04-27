@@ -34,7 +34,11 @@ impl Command {
     pub fn from_raw(cmd: String, args: Vec<RespValue>) -> Self {
         match cmd.to_lowercase().as_str() {
             "ping" => Command::Ping,
-            "echo" => Command::Echo(args.into_iter().next().unwrap_or(RespValue::BulkString(None))),
+            "echo" => Command::Echo(
+                args.into_iter()
+                    .next()
+                    .unwrap_or(RespValue::BulkString(None)),
+            ),
             "set" => Command::Set(args),
             "get" => Command::Get(args),
             "rpush" => Command::Rpush(args),
@@ -61,7 +65,14 @@ impl Command {
     }
 
     pub fn is_transaction_control(&self) -> bool {
-        matches!(self, Command::Multi | Command::Exec | Command::Discard | Command::Watch(_) | Command::Unwatch)
+        matches!(
+            self,
+            Command::Multi
+                | Command::Exec
+                | Command::Discard
+                | Command::Watch(_)
+                | Command::Unwatch
+        )
     }
 
     pub fn is_write(&self) -> bool {
@@ -100,9 +111,9 @@ impl Command {
             Command::Multi => RespValue::Array(Some(
                 vec![RespValue::BulkString(Some("MULTI".into()))].into(),
             )),
-            Command::Exec => {
-                RespValue::Array(Some(vec![RespValue::BulkString(Some("EXEC".into()))].into()))
-            }
+            Command::Exec => RespValue::Array(Some(
+                vec![RespValue::BulkString(Some("EXEC".into()))].into(),
+            )),
             Command::Discard => RespValue::Array(Some(
                 vec![RespValue::BulkString(Some("DISCARD".into()))].into(),
             )),

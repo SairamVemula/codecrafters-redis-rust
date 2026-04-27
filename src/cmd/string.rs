@@ -38,8 +38,7 @@ pub async fn handle_set(args: Vec<RespValue>, ctx: &mut Context) -> RespValue {
 pub async fn handle_get(args: Vec<RespValue>, ctx: &mut Context) -> RespValue {
     let key = args[0].to_string();
 
-        let mut state_guard = ctx.state.lock().await;
-
+    let mut state_guard = ctx.state.lock().await;
 
     match state_guard.store.get(&key) {
         Some(entry) => {
@@ -114,7 +113,7 @@ mod tests {
     async fn test_incr() {
         let mut ctx = mock_context();
         let incr_args = vec![RespValue::BulkString(Some("cnt".to_string()))];
-        
+
         let res1 = handle_incr(incr_args.clone(), &mut ctx).await;
         assert_eq!(res1, RespValue::Integer(1));
 

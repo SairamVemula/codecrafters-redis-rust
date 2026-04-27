@@ -1,9 +1,9 @@
-use std::collections::VecDeque;
-use tokio::sync::mpsc;
-use crate::resp::RespValue;
 use crate::context::Context;
+use crate::resp::RespValue;
 use crate::state::SharedState;
 use crate::value::{Stream, StreamId, Value};
+use std::collections::VecDeque;
+use tokio::sync::mpsc;
 
 pub async fn handle_xadd(args: Vec<RespValue>, ctx: &mut Context) -> RespValue {
     if args.len() < 4 || args.len() % 2 != 0 {
@@ -20,7 +20,6 @@ pub async fn handle_xadd(args: Vec<RespValue>, ctx: &mut Context) -> RespValue {
         entries.push((args[i].to_string(), args[i + 1].to_string()));
         i += 2;
     }
-
 
     // Insert into stream
     let mut state_guard = ctx.state.lock().await;
@@ -69,11 +68,11 @@ pub async fn handle_xadd(args: Vec<RespValue>, ctx: &mut Context) -> RespValue {
     let mut responses = Vec::new();
 
     if let Some((Value::Stream(stream), _)) = state_guard.store.get(&key) {
-            for (last_id, tx) in to_wake {
-                let resp = stream.xread(&last_id.to_string()).unwrap();
-                responses.push((tx, resp));
-            }
+        for (last_id, tx) in to_wake {
+            let resp = stream.xread(&last_id.to_string()).unwrap();
+            responses.push((tx, resp));
         }
+    }
 
     drop(state_guard);
 
@@ -93,8 +92,6 @@ pub async fn handle_xrange(args: Vec<RespValue>, ctx: &mut Context) -> RespValue
     let key = args[0].to_string();
     let start = args[1].to_string();
     let end = args[2].to_string();
-
-
 
     let state_guard = ctx.state.lock().await;
     let result = match state_guard.store.get(&key) {
@@ -246,7 +243,7 @@ mod tests {
     async fn test_xadd_xrange() {
         let mut ctx = mock_context();
         let key = RespValue::BulkString(Some("mystream".to_string()));
-        
+
         // XADD
         let args = vec![
             key.clone(),
@@ -276,7 +273,7 @@ mod tests {
     async fn test_xread_immediate() {
         let mut ctx = mock_context();
         let key = RespValue::BulkString(Some("mystream".to_string()));
-        
+
         // XADD
         let args = vec![
             key.clone(),

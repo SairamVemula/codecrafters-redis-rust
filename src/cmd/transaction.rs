@@ -67,13 +67,13 @@ pub fn handle_unwatch(ctx: &mut Context) -> RespValue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::test_helpers::mock_context;
     use crate::cmd::command::Command;
+    use crate::context::test_helpers::mock_context;
 
     #[tokio::test]
     async fn test_multi_exec_discard() {
         let mut ctx = mock_context();
-        
+
         let res_multi = handle_multi(&mut ctx);
         assert_eq!(res_multi, RespValue::SimpleString("OK".into()));
         assert!(ctx.client.is_multi);
@@ -91,7 +91,7 @@ mod tests {
 
         let res_multi2 = handle_multi(&mut ctx);
         assert_eq!(res_multi2, RespValue::SimpleString("OK".into()));
-        
+
         let res_discard = handle_discard(&mut ctx);
         assert_eq!(res_discard, RespValue::SimpleString("OK".into()));
         assert!(!ctx.client.is_multi);
@@ -102,7 +102,7 @@ mod tests {
     async fn test_watch_unwatch() {
         let mut ctx = mock_context();
         let watch_args = vec![RespValue::BulkString(Some("key1".to_string()))];
-        
+
         let res_watch = handle_watch(watch_args, &mut ctx).await;
         assert_eq!(res_watch, RespValue::SimpleString("OK".into()));
         assert!(ctx.client.key_watchers.contains_key("key1"));

@@ -1,10 +1,9 @@
-use crate::resp::RespValue;
 use crate::context::Context;
+use crate::resp::RespValue;
 use crate::state::SharedState;
 
 pub async fn handle_type(args: Vec<RespValue>, ctx: &mut Context) -> RespValue {
     let key = args[0].to_string();
-    
 
     let state_guard = ctx.state.lock().await;
     match state_guard.store.get(&key) {
@@ -16,14 +15,14 @@ pub async fn handle_type(args: Vec<RespValue>, ctx: &mut Context) -> RespValue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cmd::string::handle_set;
     use crate::context::test_helpers::mock_context;
     use crate::value::Value;
-    use crate::cmd::string::handle_set;
 
     #[tokio::test]
     async fn test_type() {
         let mut ctx = mock_context();
-        
+
         let type_args_missing = vec![RespValue::BulkString(Some("missing".to_string()))];
         let res_missing = handle_type(type_args_missing, &mut ctx).await;
         assert_eq!(res_missing, RespValue::SimpleString("none".to_string()));
