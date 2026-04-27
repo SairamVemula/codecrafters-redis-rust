@@ -1,15 +1,17 @@
 use std::collections::VecDeque;
 
+use anyhow::Result;
 use clap::Parser;
 use tokio::{
     io::AsyncWriteExt,
     net::{TcpListener, TcpStream},
+    runtime::Handle,
 };
 
 use crate::{
     handle_connection,
     resp::{RespHandler, RespValue},
-    state::AppState,
+    state::{AppState, SharedState},
 };
 
 #[derive(Parser, Debug)]
@@ -84,38 +86,48 @@ impl ServerConfig {
 pub struct Server {
     pub config: ServerConfig,
     pub listener: TcpListener,
+    pub state: SharedState,
 }
 
 impl Server {
     pub async fn new() -> Self {
         let config = ServerConfig::new();
+        let state = AppState::new();
         // println!("config = {:?}", config);
         if let ServerRole::Replica { host, port } = config.clone().role {
-            let handler = handshake(&host, &port, config.port).await;
-            let state = AppState::new();
-            handle_connection(config.clone(), handler, state).await;
+            match handshake(&host, &port, config.port).await {
+                Ok(handler) => {
+                    let state = state.clone();
+                    let config = config.clone();
+                    tokio::spawn(async move { handle_connection(config, handler, state).await });
+                }
+                Err(e) => {
+                    println!("{:?}", e);
+                }
+            }
         }
 
         let listener = TcpListener::bind(format!("{}:{}", config.host, config.port))
             .await
             .unwrap();
 
-        Self { config, listener }
+        Self {
+            config,
+            listener,
+            state,
+        }
     }
 }
-pub async fn handshake(host: &String, port: &u16, listening_port: u16) -> RespHandler {
-    let stream = TcpStream::connect(format!("{}:{}", host, port))
-        .await
-        .unwrap();
+pub async fn handshake(host: &String, port: &u16, listening_port: u16) -> Result<RespHandler> {
+    let stream = TcpStream::connect(format!("{}:{}", host, port)).await?;
 
     let mut handler = RespHandler::new(stream);
 
     // 1. PING
     handler
         .write(RespValue::new_array(vec!["PING".to_string()]))
-        .await
-        .unwrap();
-    let _ = handler.unserialize().await.unwrap();
+        .await?;
+    let _ = handler.unserialize().await?;
 
     // 2. REPLCONF listening-port
     handler
@@ -124,9 +136,8 @@ pub async fn handshake(host: &String, port: &u16, listening_port: u16) -> RespHa
             "listening-port".to_string(),
             listening_port.to_string(),
         ]))
-        .await
-        .unwrap();
-    let _ = handler.unserialize().await.unwrap();
+        .await?;
+    let _ = handler.unserialize().await?;
 
     // 3. REPLCONF capa psync2
     handler
@@ -135,9 +146,8 @@ pub async fn handshake(host: &String, port: &u16, listening_port: u16) -> RespHa
             "capa".to_string(),
             "psync2".to_string(),
         ]))
-        .await
-        .unwrap();
-    let _ = handler.unserialize().await.unwrap();
+        .await?;
+    let _ = handler.unserialize().await?;
 
     // 4. PSYNC
     handler
@@ -146,12 +156,11 @@ pub async fn handshake(host: &String, port: &u16, listening_port: u16) -> RespHa
             "?".to_string(),
             "-1".to_string(),
         ]))
-        .await
-        .unwrap();
-    let _fullresync = handler.unserialize().await.unwrap();
+        .await?;
+    // let _fullresync = handler.unserialize().await?;
 
     // 5. Read RDB file
     // let _rdb = handler.unserialize().await.unwrap();
 
-    handler
+    Ok(handler)
 }

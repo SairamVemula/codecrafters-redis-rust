@@ -38,19 +38,18 @@ async fn main() {
     println!("Logs from your program will appear here!");
     // Uncomment the code below to pass the first stage
     //
-    let Server { config, listener } = Server::new().await;
+    let Server { config, listener, state } = Server::new().await;
 
-    let store = AppState::new();
 
     loop {
         let stream = listener.accept().await;
-        let store = store.clone();
+        let state = state.clone();
         let config = config.clone();
         match stream {
             Ok((_stream, _)) => {
                 println!("accepted new connection");
                 let handler = resp::RespHandler::new(_stream);
-                tokio::spawn(async move { handle_connection(config, handler, store).await });
+                tokio::spawn(async move { handle_connection(config, handler, state).await });
             }
             Err(e) => {
                 println!("error: {}", e);
