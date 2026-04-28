@@ -126,7 +126,6 @@ pub async fn handle_connection(
                     state_guard.next_connection_id += 1;
                     ctx.connection_id = Some(id);
                     is_replica = true;
-                    let mut state_guard = ctx.state.lock().await;
                     state_guard.replicas.push((id, tx.clone()));
                 }
 
