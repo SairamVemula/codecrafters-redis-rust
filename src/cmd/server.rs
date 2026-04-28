@@ -1,6 +1,8 @@
 use crate::context::Context;
 use crate::resp::RespValue;
-use crate::server::ServerConfig;
+use crate::{cmd::command::Command, state};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::error::TrySendError;
 
 pub async fn handle_info(args: Vec<RespValue>, ctx: &mut Context) -> RespValue {
     ctx.config.info()
@@ -21,6 +23,15 @@ pub async fn handle_replconf(args: Vec<RespValue>, ctx: &mut Context) -> RespVal
             .into_iter()
             .collect(),
         )),
+        "ack" => {
+            let offset = args[1].to_string().parse::<usize>().unwrap();
+            if let Some(id) = ctx.connection_id {
+                let mut state_guard = ctx.state.lock().await;
+                state_guard.replica_offsets.insert(id, offset);
+                state_guard.replica_updates.notify_waiters();
+            }
+            RespValue::Multiple(vec![])
+        }
         _ => panic!("not implemented"),
     }
 }
@@ -41,10 +52,70 @@ pub async fn handle_psync(args: Vec<RespValue>, ctx: &mut Context) -> RespValue 
 }
 
 pub async fn handle_wait(args: Vec<RespValue>, ctx: &mut Context) -> RespValue {
-    let replica_count = args[0].to_string().parse::<isize>().unwrap();
-    let timeout = args[1].to_string().parse::<usize>().unwrap();
-    let state_guard = ctx.state.lock().await;
-    RespValue::new_integer(state_guard.replicas.len() as isize)
+    let num_replicas_needed = args[0].to_string().parse::<usize>().unwrap();
+    let timeout_ms = args[1].to_string().parse::<u64>().unwrap();
+
+    let master_offset = {
+        let state_guard = ctx.state.lock().await;
+        state_guard.master_repl_offset
+    };
+
+    if master_offset == 0 {
+        let state_guard = ctx.state.lock().await;
+        return RespValue::new_integer(state_guard.replicas.len() as isize);
+    }
+
+    {
+        let mut state_guard = ctx.state.lock().await;
+        let get_ack_cmd = Command::Replconf(vec![
+            RespValue::new_bulk_string("GETACK"),
+            RespValue::new_bulk_string("*"),
+        ]);
+
+        state_guard.replicas.retain(|(_, tx)| {
+            let res = tx.try_send(get_ack_cmd.clone());
+            res.is_ok() || matches!(res, Err(TrySendError::Closed(_)))
+        });
+    }
+
+    let start = Instant::now();
+    let deadline = start + Duration::from_millis(timeout_ms);
+
+    loop {
+        let count = {
+            let state_guard = ctx.state.lock().await;
+            state_guard
+                .replica_offsets
+                .values()
+                .filter(|&&off| off >= master_offset)
+                .count()
+        };
+
+        if count >= num_replicas_needed {
+            return RespValue::new_integer(count as isize);
+        }
+
+        let notify = {
+            let state_guard = ctx.state.lock().await;
+            state_guard.replica_updates.clone()
+        };
+
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        let _ = tokio::time::timeout(deadline - now, notify.notified()).await;
+    }
+
+    let final_count = {
+        let state_guard = ctx.state.lock().await;
+        state_guard
+            .replica_offsets
+            .values()
+            .filter(|&&off| off >= master_offset)
+            .count()
+    };
+    RespValue::new_integer(final_count as isize)
 }
 
 pub fn hex_decode(input: &str) -> Result<Vec<u8>, String> {
@@ -114,10 +185,33 @@ mod tests {
         let mut ctx = mock_context();
         let res = handle_psync(vec![], &mut ctx).await;
         match res {
-            RespValue::SimpleString(s) => {
-                assert!(s.starts_with("FULLRESYNC"));
+            RespValue::Multiple(bytes) => {
+                assert!(bytes.starts_with(b"+FULLRESYNC"));
             }
-            _ => panic!("Expected SimpleString"),
+            _ => panic!("Expected Multiple, got {:?}", res),
         }
+    }
+
+    #[tokio::test]
+    async fn test_handle_wait() {
+        let mut ctx = mock_context();
+        // Set master offset to non-zero
+        {
+            let mut state = ctx.state.lock().await;
+            state.master_repl_offset = 100;
+        }
+
+        let args = vec![
+            RespValue::new_bulk_string("1"),
+            RespValue::new_bulk_string("100"),
+        ];
+
+        // This will timeout because there are no replicas
+        let start = Instant::now();
+        let res = handle_wait(args, &mut ctx).await;
+        let elapsed = start.elapsed();
+
+        assert!(elapsed >= Duration::from_millis(100));
+        assert_eq!(res, RespValue::Integer(0));
     }
 }

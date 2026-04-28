@@ -78,6 +78,7 @@ pub async fn handle_connection(
         },
         state,
         is_repl_conn,
+        connection_id: None,
     };
 
     let mut is_replica = false;
@@ -110,8 +111,9 @@ pub async fn handle_connection(
                 // Propagate write commands if we are master
                 if command.is_write() && matches!(ctx.config.role, ServerRole::Master) {
                     let mut state_guard = ctx.state.lock().await;
+                    state_guard.master_repl_offset += command.to_resp().len();
                     // Filter out closed channels
-                    state_guard.replicas.retain(|tx| {
+                    state_guard.replicas.retain(|(_,tx)| {
                         let res = tx.try_send(command.clone());
                         res.is_ok() || !matches!(res, Err(TrySendError::Closed(_)))
                     });
@@ -119,9 +121,13 @@ pub async fn handle_connection(
 
                 // Handle PSYNC - register this connection as a replica
                 if matches!(command, Command::Psync(_)) {
+                    let mut state_guard = ctx.state.lock().await;
+                    let id = state_guard.next_connection_id;
+                    state_guard.next_connection_id += 1;
+                    ctx.connection_id = Some(id);
                     is_replica = true;
                     let mut state_guard = ctx.state.lock().await;
-                    state_guard.replicas.push(tx.clone());
+                    state_guard.replicas.push((id, tx.clone()));
                 }
 
                 // CONTINUE of is_repl_conn
