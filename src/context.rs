@@ -26,6 +26,8 @@ pub mod test_helpers {
                 role: ServerRole::Master,
                 master_replid: "".into(),
                 master_repl_offset: 0,
+                dbfilename: "".to_string(),
+                dir: "".to_string(),
             },
             client: ClientState {
                 is_multi: false,

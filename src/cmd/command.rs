@@ -28,6 +28,7 @@ pub enum Command {
     Replconf(Vec<RespValue>),
     Psync(Vec<RespValue>),
     Wait(Vec<RespValue>),
+    Config(Vec<RespValue>),
     Unknown(String, Vec<RespValue>),
 }
 
@@ -127,6 +128,7 @@ impl Command {
             Command::Replconf(args) => self.wrap_args("REPLCONF", args),
             Command::Psync(args) => self.wrap_args("PSYNC", args),
             Command::Wait(args) => self.wrap_args("WAIT", args),
+            Command::Config(args) => self.wrap_args("CONFIG", args),
             Command::Unknown(cmd, args) => self.wrap_args(cmd, args),
         }
     }

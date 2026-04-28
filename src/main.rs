@@ -347,6 +347,8 @@ mod tests {
             },
             master_replid: "abc".into(),
             master_repl_offset: 0,
+            dbfilename: "".to_string(),
+            dir: "".to_string()
         };
 
         let state = AppState::new();

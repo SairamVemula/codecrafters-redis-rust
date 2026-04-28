@@ -118,6 +118,32 @@ pub async fn handle_wait(args: Vec<RespValue>, ctx: &mut Context) -> RespValue {
     RespValue::new_integer(final_count as isize)
 }
 
+pub async fn handle_config(args: Vec<RespValue>, ctx: &mut Context) -> RespValue {
+    let key = args[0].to_string();
+
+    match key.to_lowercase().as_str() {
+        "get" => {
+            let mut res: Vec<String> = vec![];
+
+            for key in &args[1..] {
+                let key_str = key.to_string();
+                res.push(key_str.clone());
+
+                let value = match key_str.to_lowercase().as_str() {
+                    "dir" => ctx.config.dir.clone(),
+                    "dbfilename" => ctx.config.dbfilename.clone(),
+                    _ => continue
+                };
+
+                res.push(value);
+            }
+
+            RespValue::new_array(res)
+        }
+        _ => panic!("not implemented"),
+    }
+}
+
 pub fn hex_decode(input: &str) -> Result<Vec<u8>, String> {
     let bytes = input.as_bytes();
 

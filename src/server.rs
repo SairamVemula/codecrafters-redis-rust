@@ -24,6 +24,12 @@ pub struct Args {
 
     #[arg(long)]
     pub replicaof: Option<String>,
+
+    #[arg(long, default_value = "/tmp/redis-files")]
+    pub dir: String,
+    
+    #[arg(long, default_value = "dump.rdb")]
+    pub dbfilename: String
 }
 
 #[derive(Clone, Debug)]
@@ -48,6 +54,8 @@ pub struct ServerConfig {
     pub role: ServerRole,
     pub master_replid: String,
     pub master_repl_offset: usize,
+    pub dir: String,
+    pub dbfilename: String
 }
 
 impl ServerConfig {
@@ -70,6 +78,8 @@ impl ServerConfig {
             role,
             master_replid: "8371b4fb1155b71f4a04d3e1bc3e18c4a990aeeb".into(),
             master_repl_offset: 0,
+            dir: args.dir,
+            dbfilename: args.dbfilename
         }
     }
 
